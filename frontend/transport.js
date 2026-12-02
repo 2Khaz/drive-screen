@@ -29,7 +29,11 @@ export async function api(path, { method = 'GET', data, responseType, signal } =
     if (response.ok && responseType === 'blob') return response.blob();
     let payload;
     try { payload = await response.json(); }
-    catch (error) { if (response.ok) throw new Error('서버 응답을 읽지 못했습니다. 다시 시도해 주세요.'); payload = {}; }
+    catch (error) {
+      if (error instanceof TypeError || error.name === 'AbortError') throw error;
+      if (response.ok) throw new Error('서버 응답을 읽지 못했습니다. 다시 시도해 주세요.');
+      payload = {};
+    }
     if (!response.ok) {
       if (response.status === 401) { session = ''; mediaAccess.clear(); sessionStorage.removeItem(storageKey); document.getElementById('login').hidden = embedded; }
       const error = new Error(payload.error || `요청이 실패했습니다 (${response.status}).`);

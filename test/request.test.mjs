@@ -19,3 +19,16 @@ test('cancelling a superseded media request stays cancellation instead of networ
     await assert.rejects(value,e=>e.name==='AbortError'&&!e.retryable);
   }finally{globalThis.fetch=originalFetch;}
 });
+
+test('a transient read failure retries once, while writes are never replayed',async()=>{
+  try{
+    let calls=0;
+    globalThis.fetch=async()=>new Response(JSON.stringify({ok:true}),{status:++calls===1?503:200});
+    const consume=async response=>{if(!response.ok){const e=new Error('temporary');e.retryable=true;throw e;}return response.json();};
+    assert.deepEqual(await request('https://test.invalid',{method:'GET'},consume,1000),{ok:true});
+    assert.equal(calls,2);
+    calls=0;
+    await assert.rejects(request('https://test.invalid',{method:'POST'},consume,1000),{message:'temporary'});
+    assert.equal(calls,1);
+  }finally{globalThis.fetch=originalFetch;}
+});

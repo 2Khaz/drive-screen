@@ -169,10 +169,16 @@ async function library(env, refresh = false) {
   state.promise = (async () => {
     if (!/^[\w-]+$/.test(env.DRIVE_FOLDER_ID || '')) throw new HttpError(503, 'Drive 폴더 설정이 필요합니다.');
     const files = [];
-    const token = await googleToken(env);
+    let token = await googleToken(env);
     const params = new URLSearchParams({ q: `'${env.DRIVE_FOLDER_ID}' in parents and trashed = false and (mimeType = 'video/mp4' or mimeType = 'audio/mpeg' or mimeType = 'audio/mp3' or name contains '.mp3' or name contains '.MP3')`, fields: 'nextPageToken,files(id,name,mimeType,size,modifiedTime,capabilities(canDownload))', pageSize: '1000', orderBy: 'name_natural' });
     do {
-      const response = await fetch(`https://www.googleapis.com/drive/v3/files?${params}`, { headers: { authorization: `Bearer ${token.token}` }, signal: AbortSignal.timeout(15000) });
+      const fetchPage = () => fetch(`https://www.googleapis.com/drive/v3/files?${params}`, { headers: { authorization: `Bearer ${token.token}` }, signal: AbortSignal.timeout(15000) });
+      let response = await fetchPage();
+      if (response.status === 401) {
+        await response.body?.cancel();
+        token = await googleToken(env, true);
+        response = await fetchPage();
+      }
       if (!response.ok) { await response.body?.cancel(); throw new HttpError(502, 'Drive 영상 목록을 가져오지 못했습니다.'); }
       const data = await response.json();
       for (const file of data.files || []) {
@@ -283,9 +289,12 @@ async function route(request, env) {
   }
   const media = /^\/media-auth\/([\w-]{1,128})$/.exec(path);
   if (method === 'GET' && media) {
+    // Renew before validating folder membership, since the folder cache may
+    // have expired and its own Google request needs the new token too.
+    if (url.searchParams.has('refresh')) await googleToken(env, true);
     const file = (await library(env)).find(file => file.id === media[1]);
     if (!file) throw new HttpError(404, '연결된 폴더에서 영상을 찾을 수 없습니다.');
-    const token = await googleToken(env, url.searchParams.has('refresh'));
+    const token = await googleToken(env);
     return json({ token: token.token, expiresAt: token.expiresAt, file });
   }
   if (method === 'GET' && path === '/playlists') {
