@@ -69,6 +69,9 @@ export class DrivePlayer {
         if (!tracks.some(track => track.video)) throw new Error('재생할 영상 트랙이 없습니다.');
         const bitrate = tracks.reduce((sum, track) => sum + (Number.isFinite(track.bitrate) ? track.bitrate : 0), 0);
         state.targetAhead = bitrate > 0 ? Math.max(4, Math.min(60, 24 * MiB * 8 / bitrate)) : 30;
+        // A fixed 4 MiB can contain several minutes of a still-image MP4.
+        // Bound downloads instead of deleting samples ahead of the read cursor.
+        state.readSize = bitrate > 0 ? Math.max(64 * 1024, Math.min(chunkSize, Math.ceil(bitrate / 8 * Math.min(15, state.targetAhead)))) : chunkSize;
         for (const track of tracks) {
           const mime = `${track.video ? 'video' : 'audio'}/mp4; codecs="${track.codec}"`;
           if (!MediaSourceType.isTypeSupported(mime)) throw new Error('지원하지 않는 영상 또는 오디오 코덱입니다. H.264/AAC MP4를 사용해 주세요.');
@@ -143,7 +146,7 @@ export class DrivePlayer {
       const timeout = () => fetchController.abort(new DOMException('Drive 요청 시간 초과', 'TimeoutError'));
       let timer = setTimeout(timeout, 30000);
       try {
-        const size = !state.ready && offset === 0 ? 256 * 1024 : chunkSize;
+        const size = !state.ready && offset === 0 ? 256 * 1024 : state.readSize || chunkSize;
         const end = Math.min(state.auth.file.size - 1, offset + size - 1);
         let response;
         try { response = await fetch(driveUrl(id), { headers: { authorization: `Bearer ${state.auth.token}`, range: `bytes=${offset}-${end}` }, credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer', signal: fetchController.signal }); }
@@ -195,6 +198,12 @@ export class DrivePlayer {
         retries = 0;
         state.generation++;
         state.parser.stop();
+        // Old, far-ahead ranges can be discarded only before resetting the
+        // parser's read cursor. Normal playback must retain unread future data.
+        for (const track of state.tracks) {
+          const after = time + 90;
+          if (track.buffer.buffered.length && track.buffer.buffered.end(track.buffer.buffered.length - 1) > after) await this.update(state, track.buffer, () => track.buffer.remove(after, Infinity));
+        }
         state.offset = state.parser.seek(time, true).offset;
         state.parser.start();
         eof = false;
@@ -213,8 +222,6 @@ export class DrivePlayer {
       for (const track of state.tracks) {
         const before = this.video.currentTime - 10;
         if (before > 0 && track.buffer.buffered.length && track.buffer.buffered.start(0) < before) await this.update(state, track.buffer, () => track.buffer.remove(0, before));
-        const after = this.video.currentTime + 90;
-        if (track.buffer.buffered.length && track.buffer.buffered.end(track.buffer.buffered.length - 1) > after) await this.update(state, track.buffer, () => track.buffer.remove(after, Infinity));
       }
       const ahead = bufferedAt(this.video.buffered, this.video.currentTime) - this.video.currentTime;
       const managedEnough = state.source.streaming === false && ahead > Math.min(8, state.targetAhead);
@@ -236,7 +243,8 @@ export class DrivePlayer {
         state.offset = !wasReady && state.ready && Number.isSafeInteger(next) && next >= 0
           ? next : Number.isSafeInteger(next) && next > end ? next : end;
         await Promise.all(state.tracks.map(track => track.pending));
-        return !state.controller.signal.aborted && state.seek === null && state.offset === end;
+        const ahead = bufferedAt(this.video.buffered, this.video.currentTime) - this.video.currentTime;
+        return !state.controller.signal.aborted && state.seek === null && state.offset === end && (!state.ready || ahead <= state.targetAhead);
       }); retries = 0; }
       catch (error) {
         if (state.controller.signal.aborted) return;
