@@ -1,4 +1,4 @@
-import { nextQueue, reorderQueue, startQueue } from './queue.js';
+import { nextQueue, reorderQueue, startQueue, reconcileQueue } from './queue.js';
 import { api, bootstrap, mediaAuth, setMediaFiles, connect, startLogin, openInBrowser, isDiscordActivity, takePlaybackResume, capturePlaybackResume } from './transport.js';
 import { AudioPlayer } from './audio.js';
 import { CoverPip } from './cover-pip.js';
@@ -157,8 +157,9 @@ function renderLibrary() {
 }
 
 function renderTransport() {
+  const hasNext = Boolean(queue && (queue.index < queue.order.length - 1 || (repeat === 2 && queue.items.length)));
   $('previous').disabled = !queue;
-  $('next').disabled = !queue || (repeat !== 2 && queue.index >= queue.order.length - 1);
+  $('next').disabled = !hasNext;
   $('shuffle').setAttribute('aria-pressed', String(shuffle));
   $('repeat').textContent = `반복 ${repeatModes[repeat]}`;
   $('repeat').setAttribute('aria-label', `반복 모드 ${repeatModes[repeat]}`);
@@ -166,7 +167,7 @@ function renderTransport() {
   $('queue-info').textContent = queue ? `${queueName} · ${queue.index + 1} / ${queue.order.length}` : '';
   if ('mediaSession' in navigator) {
     setMediaAction('previoustrack', queue ? previousVideo : null);
-    setMediaAction('nexttrack', queue && (repeat === 2 || queue.index < queue.order.length - 1) ? advance : null);
+    setMediaAction('nexttrack', hasNext ? advance : null);
   }
 }
 
@@ -280,7 +281,7 @@ function playVideo() {
   });
 }
 
-async function loadCurrent(startTime = 0) {
+async function loadCurrent(startTime = 0, autoplay = true) {
   const version = ++loadVersion;
   const id = currentFile();
   $('placeholder').hidden = true;
@@ -301,7 +302,7 @@ async function loadCurrent(startTime = 0) {
       else media.addEventListener('loadedmetadata', resume, { once: true });
     }
     notice();
-    playVideo();
+    if (autoplay) playVideo();
   } catch (error) { if (error.name !== 'AbortError' && version === loadVersion) explain(error); }
 }
 
@@ -331,6 +332,7 @@ function previousVideo() {
 function setLibrary(files) {
   library = files;
   filesById = new Map(files.map((file) => [file.id, file]));
+  queue = reconcileQueue(queue, new Set(filesById.keys()));
   setMediaFiles(files);
 }
 
@@ -445,7 +447,7 @@ if ('mediaSession' in navigator) {
 }
 function ended(event) {
   if (event.target !== activeMedia()) return;
-  if (repeat === 1) { activeMedia().currentTime = 0; playVideo(); }
+  if (repeat === 1 && filesById.has(currentFile())) { activeMedia().currentTime = 0; playVideo(); }
   else advance();
 }
 video.addEventListener('ended', ended);
@@ -479,4 +481,13 @@ $('open-browser').addEventListener('click', () => continueInBrowser().catch(expl
 window.addEventListener('hashchange', () => {
   if (capturePlaybackResume() && !$('workspace').hidden) resumePlayback();
 });
-window.addEventListener('pagehide', () => player.close());
+let suspendedPlayback;
+window.addEventListener('pagehide', event => {
+  suspendedPlayback = event.persisted && currentFile() ? { id: currentFile(), time: activeMedia().currentTime, playing: !activeMedia().paused && !activeMedia().ended } : null;
+  player.close();
+});
+window.addEventListener('pageshow', event => {
+  const saved = suspendedPlayback;
+  suspendedPlayback = null;
+  if (event.persisted && saved?.id === currentFile()) loadCurrent(saved.time, saved.playing);
+});

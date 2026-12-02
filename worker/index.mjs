@@ -136,9 +136,9 @@ async function redeemLogin(request, env) {
   return json({ user, session: await issueSession(env, user) });
 }
 
-async function googleToken(env) {
+async function googleToken(env, refresh = false) {
   if (!env.GOOGLE_SERVICE_ACCOUNT_JSON) throw new HttpError(503, 'Drive 인증 설정이 필요합니다.');
-  if (googleCache?.source === env.GOOGLE_SERVICE_ACCOUNT_JSON && googleCache.expiresAt > Date.now() + 60000) return googleCache;
+  if (!refresh && googleCache?.source === env.GOOGLE_SERVICE_ACCOUNT_JSON && googleCache.expiresAt > Date.now() + 60000) return googleCache;
   if (googleCache?.source === env.GOOGLE_SERVICE_ACCOUNT_JSON && googleCache.pending) return googleCache.pending;
   const state = { source: env.GOOGLE_SERVICE_ACCOUNT_JSON };
   googleCache = state;
@@ -285,7 +285,7 @@ async function route(request, env) {
   if (method === 'GET' && media) {
     const file = (await library(env)).find(file => file.id === media[1]);
     if (!file) throw new HttpError(404, '연결된 폴더에서 영상을 찾을 수 없습니다.');
-    const token = await googleToken(env);
+    const token = await googleToken(env, url.searchParams.has('refresh'));
     return json({ token: token.token, expiresAt: token.expiresAt, file });
   }
   if (method === 'GET' && path === '/playlists') {

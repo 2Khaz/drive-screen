@@ -10,7 +10,7 @@ export class MediaAccess {
     const file = this.files.get(id);
     if (!force && file && this.access?.expiresAt > Date.now() + 60000) return { ...this.access, file };
     const version = this.version;
-    const value = await this.request(id, signal);
+    const value = await this.request(id, signal, force);
     signal?.throwIfAborted();
     if (version !== this.version) throw new DOMException('로그인 정보가 변경됐습니다.', 'AbortError');
     if (value.file?.id !== id) throw new Error('재생 인증의 파일 정보가 일치하지 않습니다.');

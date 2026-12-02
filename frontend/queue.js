@@ -25,8 +25,18 @@ export function nextQueue(queue, repeatAll, shuffle) {
   if (queue.index + 1 < queue.order.length) return { ...queue, index: queue.index + 1 };
   if (!repeatAll) return null;
   const next = startQueue(queue.items, null, shuffle);
+  if (!next) return null;
   if (shuffle && next.order.length > 1 && next.order[0] === queue.order.at(-1)) {
     [next.order[0], next.order[1]] = [next.order[1], next.order[0]];
   }
   return next;
+}
+
+export function reconcileQueue(queue, available) {
+  if (!queue) return null;
+  const current = queue.order[queue.index];
+  // Finish the playing file, but never select a deleted file again.
+  const order = queue.order.filter(id => id === current || available.has(id));
+  if (!order.length) return null;
+  return { ...queue, items: queue.items.filter(id => available.has(id)), order, index: order.indexOf(current) };
 }

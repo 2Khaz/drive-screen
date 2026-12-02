@@ -1,5 +1,6 @@
 import { parseResume, playbackLink } from './handoff.js';
 import { MediaAccess } from './media-access.js';
+import { request } from './request.js';
 
 const storageKey = 'drive-screen-session';
 let config;
@@ -7,7 +8,7 @@ let sdk;
 let session = sessionStorage.getItem(storageKey) || '';
 const embedded = window.parent !== window || /^\d+\.discordsays\.com$/.test(location.hostname);
 const resumeKey = 'drive-screen-resume';
-const mediaAccess = new MediaAccess((id, signal) => api(`media-auth/${id}`, { signal }));
+const mediaAccess = new MediaAccess((id, signal, force) => api(`media-auth/${id}${force ? '?refresh=1' : ''}`, { signal }));
 export const mediaAuth = (id, options) => mediaAccess.get(id, options);
 export const setMediaFiles = files => mediaAccess.setFiles(files);
 
@@ -19,21 +20,25 @@ export async function bootstrap() {
 
 export async function api(path, { method = 'GET', data, responseType, signal } = {}) {
   const base = embedded ? `${location.origin}/api` : config.apiBase.replace(/\/$/, '') + '/api';
-  const response = await fetch(`${base}/${path}`, {
+  return request(`${base}/${path}`, {
     method, credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer', signal,
     headers: { ...(session ? { authorization: `Bearer ${session}` } : {}), ...(data === undefined ? {} : { 'content-type': 'application/json' }) },
     ...(data === undefined ? {} : { body: JSON.stringify(data) }),
+  }, async response => {
+    if (response.status === 204) return;
+    if (response.ok && responseType === 'blob') return response.blob();
+    let payload;
+    try { payload = await response.json(); }
+    catch (error) { if (response.ok) throw new Error('서버 응답을 읽지 못했습니다. 다시 시도해 주세요.'); payload = {}; }
+    if (!response.ok) {
+      if (response.status === 401) { session = ''; mediaAccess.clear(); sessionStorage.removeItem(storageKey); document.getElementById('login').hidden = embedded; }
+      const error = new Error(payload.error || `요청이 실패했습니다 (${response.status}).`);
+      error.status = response.status;
+      error.retryable = response.status === 429 || response.status >= 500;
+      throw error;
+    }
+    return payload;
   });
-  if (response.status === 204) return;
-  if (response.ok && responseType === 'blob') return response.blob();
-  const payload = await response.json();
-  if (!response.ok) {
-    if (response.status === 401) { session = ''; mediaAccess.clear(); sessionStorage.removeItem(storageKey); document.getElementById('login').hidden = embedded; }
-    const error = new Error(payload.error || `요청이 실패했습니다 (${response.status}).`);
-    error.status = response.status;
-    throw error;
-  }
-  return payload;
 }
 
 function saveSession(value) { mediaAccess.clear(); session = value; sessionStorage.setItem(storageKey, value); }

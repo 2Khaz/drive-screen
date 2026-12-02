@@ -40,11 +40,12 @@ test('owner auth, isolation, OAuth replay, signed commands, and direct-media aut
   const rsa = generateKeyPairSync('rsa', { modulusLength: 2048 });
   env.GOOGLE_SERVICE_ACCOUNT_JSON = JSON.stringify({ client_email: 'sample@example.test', private_key: rsa.privateKey.export({ type: 'pkcs8', format: 'pem' }) });
   const outbound = [];
+  let issuedTokens = 0;
   globalThis.fetch = async (input, options) => {
     const url = String(input); outbound.push(url);
     if (url.endsWith('/oauth2/token') && url.includes('discord')) return Response.json({ access_token: 'sample-discord-token' });
     if (url.endsWith('/users/@me')) return Response.json({ id: 'owner', username: 'owner' });
-    if (url === 'https://oauth2.googleapis.com/token') return Response.json({ access_token: 'sample-drive-token', expires_in: 3600 });
+    if (url === 'https://oauth2.googleapis.com/token') return Response.json({ access_token: ++issuedTokens === 1 ? 'sample-drive-token' : 'sample-refreshed-token', expires_in: 3600 });
     if (url.startsWith('https://www.googleapis.com/drive/v3/files?')) { assert.equal(options.headers.authorization, 'Bearer sample-drive-token'); return Response.json({ files: [{ id: 'file-one', name: 'Sample.mp4', size: '1024', capabilities: { canDownload: true } }, { id: 'audio-one', name: 'Sample.MP3', mimeType: 'audio/mpeg', size: '2048', capabilities: { canDownload: true } }] }); }
     throw new Error('Unexpected outbound request');
   };
@@ -109,6 +110,11 @@ test('owner auth, isolation, OAuth replay, signed commands, and direct-media aut
     assert.equal((await request('/api/audio-covers/audio-one')).status, 404);
     assert.ok(outbound.every(url => !url.includes('alt=media') && !url.includes('access_token=')));
     assert.equal((await request('/media/file-one')).status, 404);
+    const renewedResponses = await Promise.all([request('/api/media-auth/file-one?refresh=1'), request('/api/media-auth/file-one?refresh=1')]);
+    const renewed = await renewedResponses[0].json();
+    assert.equal((await renewedResponses[1].json()).token, 'sample-refreshed-token');
+    assert.equal(renewed.token, 'sample-refreshed-token', 'a Google 401 must force an actual new token');
+    assert.equal(issuedTokens, 2);
     const pair = await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']);
     env.DISCORD_PUBLIC_KEY = Buffer.from(await crypto.subtle.exportKey('raw', pair.publicKey)).toString('hex');
     async function signed(event, timestamp = String(Math.floor(Date.now() / 1000))) {

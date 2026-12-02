@@ -3,12 +3,14 @@ import assert from 'node:assert/strict';
 import { MediaAccess } from '../frontend/media-access.js';
 test('page-only media access reuses credentials, refreshes 401, and checks file membership', async () => {
   const calls=[];
-  const access=new MediaAccess(async id => {calls.push(id);return {token:'fresh',expiresAt:Date.now()+3600000,file:{id,size:22}};});
+  const forces=[];
+  const access=new MediaAccess(async (id,signal,force) => {calls.push(id);forces.push(force);return {token:'fresh',expiresAt:Date.now()+3600000,file:{id,size:22}};});
   access.seed([{id:'one',size:11},{id:'two',size:33}],{token:'warm',expiresAt:Date.now()+3600000});
   assert.equal((await access.get('one')).token,'warm');
   assert.equal((await access.get('two')).file.size,33);
   assert.deepEqual(calls,[]);
   assert.equal((await access.get('one',{force:true})).token,'fresh');
+  assert.equal(forces[0],true);
   await access.get('not-listed');assert.deepEqual(calls,['one','not-listed']);
   access.setFiles([{id:'two',size:44}]);
   await access.get('one');assert.deepEqual(calls,['one','not-listed','one']);
