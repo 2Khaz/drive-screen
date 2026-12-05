@@ -2,7 +2,8 @@ import { mediaAuth } from './transport.js';
 
 const providers = new Map();
 let registrationPromise;
-const workerUrl = new URL('./audio-sw.js', location.href);
+// Wait for the MP4-capable worker rather than an older MP3-only controller.
+const workerUrl = new URL('./audio-sw.js?v=2', location.href);
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', async event => {
   if (event.source !== navigator.serviceWorker.controller || event.data?.type !== 'drive-audio-auth' || !event.ports[0]) return;
@@ -10,12 +11,12 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('mess
   try {
     if (!provider) throw new Error('inactive media');
     const value = await provider(event.data.refresh === true);
-    event.ports[0].postMessage({ token: value.token, expiresAt: value.expiresAt, size: value.file.size });
+    event.ports[0].postMessage({ token: value.token, expiresAt: value.expiresAt, size: value.file.size, mime: value.file.kind === 'video' ? 'video/mp4' : 'audio/mpeg' });
   } catch { event.ports[0].postMessage({ error: 'not authorized' }); }
 });
 
 async function workerRegistration() {
-  if (!('serviceWorker' in navigator)) throw new Error('이 앱 안에서는 MP3 스트리밍을 사용할 수 없습니다. 브라우저로 이어재생을 눌러 Chrome 또는 Safari에서 열어 주세요.');
+  if (!('serviceWorker' in navigator)) throw new Error('이 앱 안에서는 오디오 스트리밍을 사용할 수 없습니다. 브라우저로 이어재생을 눌러 Chrome 또는 Safari에서 열어 주세요.');
   if (!registrationPromise) registrationPromise = (async () => {
     const registration = await navigator.serviceWorker.register(workerUrl, { scope: new URL('./', location.href).pathname, updateViaCache: 'none' });
     await new Promise((resolve, reject) => {
@@ -27,7 +28,7 @@ async function workerRegistration() {
       navigator.serviceWorker.addEventListener('controllerchange', changed);
     });
     return registration;
-  })().catch(() => { registrationPromise = undefined; throw new Error('이 앱 안에서는 MP3 스트리밍을 사용할 수 없습니다. 브라우저로 이어재생을 눌러 Chrome 또는 Safari에서 열어 주세요.'); });
+  })().catch(() => { registrationPromise = undefined; throw new Error('이 앱 안에서는 오디오 스트리밍을 사용할 수 없습니다. 브라우저로 이어재생을 눌러 Chrome 또는 Safari에서 열어 주세요.'); });
   return registrationPromise;
 }
 
@@ -51,7 +52,8 @@ export class AudioPlayer {
     const [, registration] = await Promise.all([authorize(false), workerRegistration()]);
     if (state.controller.signal.aborted) throw new DOMException('재생이 변경됐습니다.', 'AbortError');
     providers.set(id, authorize);
-    this.audio.src = new URL(`__audio/${encodeURIComponent(id)}.mp3`, registration.scope).href;
+    const extension = state.auth.file.kind === 'video' ? 'mp4' : 'mp3';
+    this.audio.src = new URL(`__audio/${encodeURIComponent(id)}.${extension}`, registration.scope).href;
     this.audio.load();
   }
 }

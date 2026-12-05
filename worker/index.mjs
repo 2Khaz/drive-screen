@@ -255,6 +255,7 @@ async function route(request, env) {
     return json({ accessToken: login.accessToken, user: login.user, session: await issueSession(env, login.user) });
   }
   const user = await requireUser(request, env);
+  if (method === 'POST' && path === '/session/renew') return json({ session: await issueSession(env, user) });
   if (method === 'GET' && path === '/me') return json(user);
   if (method === 'GET' && path === '/bootstrap') {
     const [files, playlists, access] = await Promise.all([userLibrary(env, user), userPlaylists(env, user), googleToken(env)]);

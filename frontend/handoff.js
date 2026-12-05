@@ -5,6 +5,7 @@ export function playbackResume(value) {
   return {
     fileId: value.fileId, time: Math.floor(value.time), playlistId: value.playlistId || '',
     repeat: [0, 1, 2].includes(value.repeat) ? value.repeat : 0, shuffle: value.shuffle === true,
+    ...(typeof value.listenOnly === 'boolean' ? { listenOnly: value.listenOnly } : {}),
   };
 }
 

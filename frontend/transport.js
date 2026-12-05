@@ -1,6 +1,7 @@
 import { parseResume, playbackLink } from './handoff.js';
 import { MediaAccess } from './media-access.js';
 import { request } from './request.js';
+import { SessionRenewal } from './session-renewal.js';
 
 const storageKey = 'drive-screen-session';
 let config;
@@ -9,7 +10,14 @@ let session = sessionStorage.getItem(storageKey) || '';
 const embedded = window.parent !== window || /^\d+\.discordsays\.com$/.test(location.hostname);
 const resumeKey = 'drive-screen-resume';
 const mediaAccess = new MediaAccess((id, signal, force) => api(`media-auth/${id}${force ? '?refresh=1' : ''}`, { signal }));
-export const mediaAuth = (id, options) => mediaAccess.get(id, options);
+const sessionRenewal = new SessionRenewal(async () => (await api('session/renew', { method: 'POST' })).session);
+export async function ensureSession() {
+  if (!session) return;
+  const expected = session;
+  const renewed = await sessionRenewal.ensure(expected);
+  if (renewed && session === expected) { session = renewed; sessionStorage.setItem(storageKey, renewed); }
+}
+export const mediaAuth = async (id, options) => { await ensureSession(); return mediaAccess.get(id, options); };
 export const setMediaFiles = files => mediaAccess.setFiles(files);
 
 export async function bootstrap() {
@@ -19,10 +27,12 @@ export async function bootstrap() {
 }
 
 export async function api(path, { method = 'GET', data, responseType, signal } = {}) {
+  if (!['session/renew', 'discord-login', 'auth/redeem'].includes(path)) await ensureSession();
+  const sentSession = session;
   const base = embedded ? `${location.origin}/api` : config.apiBase.replace(/\/$/, '') + '/api';
   return request(`${base}/${path}`, {
     method, credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer', signal,
-    headers: { ...(session ? { authorization: `Bearer ${session}` } : {}), ...(data === undefined ? {} : { 'content-type': 'application/json' }) },
+    headers: { ...(sentSession ? { authorization: `Bearer ${sentSession}` } : {}), ...(data === undefined ? {} : { 'content-type': 'application/json' }) },
     ...(data === undefined ? {} : { body: JSON.stringify(data) }),
   }, async response => {
     if (response.status === 204) return;
@@ -35,7 +45,7 @@ export async function api(path, { method = 'GET', data, responseType, signal } =
       payload = {};
     }
     if (!response.ok) {
-      if (response.status === 401) { session = ''; mediaAccess.clear(); sessionStorage.removeItem(storageKey); document.getElementById('login').hidden = embedded; }
+      if (response.status === 401 && session === sentSession) { session = ''; mediaAccess.clear(); sessionStorage.removeItem(storageKey); document.getElementById('login').hidden = embedded; }
       const error = new Error(payload.error || `요청이 실패했습니다 (${response.status}).`);
       error.status = response.status;
       error.retryable = response.status === 429 || response.status >= 500;

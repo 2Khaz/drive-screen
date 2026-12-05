@@ -18,19 +18,21 @@ async function authorization(clientId, fileId, refresh = false) {
       clearTimeout(timer); channel.port1.close();
       const data = event.data;
       if (typeof data?.token !== 'string' || !Number.isSafeInteger(data.size) || data.size <= 0 || !Number.isFinite(data.expiresAt) || data.expiresAt <= Date.now()) reject(new Error('not authorized'));
-      else resolve(data);
+      else resolve({ ...data, mime: data.mime || 'audio/mpeg' });
     };
     client.postMessage({ type: 'drive-audio-auth', fileId, refresh }, [channel.port2]);
   });
   return value;
 }
 
-async function audioResponse(request, clientId, fileId) {
+async function audioResponse(request, clientId, fileId, extension) {
   try {
     let auth = await authorization(clientId, fileId);
+    const mime = extension === 'mp4' ? 'video/mp4' : 'audio/mpeg';
+    if (auth.mime !== mime) return new Response(null, { status: 415 });
     const range = audioRange(request.headers.get('range'), auth.size);
     if (!range) return new Response(null, { status: 416, headers: { 'content-range': `bytes */${auth.size}`, 'cache-control': 'no-store' } });
-    const headers = new Headers({ 'content-type': 'audio/mpeg', 'accept-ranges': 'bytes', 'cache-control': 'private, no-store', 'content-length': String(range.end - range.start + 1), 'x-content-type-options': 'nosniff' });
+    const headers = new Headers({ 'content-type': mime, 'accept-ranges': 'bytes', 'cache-control': 'private, no-store', 'content-length': String(range.end - range.start + 1), 'x-content-type-options': 'nosniff' });
     if (range.partial) headers.set('content-range', `bytes ${range.start}-${range.end}/${auth.size}`);
     if (request.method === 'HEAD') return new Response(null, { status: range.partial ? 206 : 200, headers });
     const base = /^\d+\.discordsays\.com$/.test(scope.hostname) ? scope.origin + '/gdrive' : 'https://www.googleapis.com';
@@ -49,7 +51,7 @@ async function audioResponse(request, clientId, fileId) {
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
   if (url.origin !== scope.origin || !url.pathname.startsWith(audioPrefix)) return;
-  const match = /^([\w-]{1,128})\.mp3$/.exec(url.pathname.slice(audioPrefix.length));
+  const match = /^([\w-]{1,128})\.(mp3|mp4)$/.exec(url.pathname.slice(audioPrefix.length));
   if (!match || !['GET', 'HEAD'].includes(event.request.method)) { event.respondWith(new Response(null, { status: 404 })); return; }
-  event.respondWith(audioResponse(event.request, event.clientId, match[1]));
+  event.respondWith(audioResponse(event.request, event.clientId, match[1], match[2]));
 });

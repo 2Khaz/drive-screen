@@ -14,3 +14,8 @@ test('invalid or excessive resume data is rejected before playback', () => {
   for (const value of [null, 'not JSON', 'x'.repeat(1025), JSON.stringify({fileId:'../file',time:1}), JSON.stringify({fileId:'sample',time:-1}), JSON.stringify({fileId:'sample',time:Infinity}), JSON.stringify({fileId:'sample',time:1,playlistId:'bad'})]) assert.equal(parseResume(value), null);
   assert.equal(new URL(playbackLink('https://example.github.io/', null)).hash, '');
 });
+
+test('audio-only preference can cross the browser handoff without credentials', () => {
+  const url=new URL(playbackLink('https://example.github.io/',{fileId:'sample',time:20,listenOnly:true}));
+  assert.equal(parseResume(new URLSearchParams(url.hash.slice(1)).get('resume')).listenOnly,true);
+});

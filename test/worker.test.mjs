@@ -56,6 +56,12 @@ test('owner auth, isolation, OAuth replay, signed commands, and direct-media aut
     assert.equal((await request('/api/library', { token: null })).status, 401);
     assert.equal((await request('/api/bootstrap', { token: null })).status, 401);
     assert.equal((await request('/api/bootstrap', { token: await session('outsider') })).status, 401);
+    assert.equal((await request('/api/session/renew', { token: null, method: 'POST' })).status, 401);
+    assert.equal((await request('/api/session/renew', { token: await session('owner', 1), method: 'POST' })).status, 401);
+    const renewal = await (await request('/api/session/renew', { token: await session('owner', Math.floor(Date.now()/1000)+120), method: 'POST' })).json();
+    assert.equal((await request('/api/me', { token: renewal.session })).status, 200);
+    const renewedClaims = JSON.parse(Buffer.from(renewal.session.split('.')[1], 'base64url'));
+    assert.ok(renewedClaims.exp > Math.floor(Date.now()/1000)+7*3600);
     assert.equal((await request('/api/me', { token: owner + 'tampered' })).status, 401);
     assert.equal((await request('/api/me', { token: await session('outsider') })).status, 401);
     assert.equal((await request('/api/me', { token: await session('owner', 1) })).status, 401);

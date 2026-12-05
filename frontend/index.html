@@ -44,9 +44,11 @@
             <button id="next" type="button" aria-label="다음 영상" title="다음 영상">⏭</button>
             <button id="shuffle" type="button" aria-pressed="false">셔플</button>
             <button id="repeat" type="button" aria-label="반복 모드 끔">반복 끔</button>
+            <button id="listen-only" type="button" aria-pressed="false">소리만 듣기</button>
             <button id="pip" type="button" aria-pressed="false" disabled>작은 창(PiP)</button>
           </div>
         </div>
+        <p id="listen-help" class="playback-help muted" hidden>화면을 끄고 들을 때 켜 주세요. 반복 전체를 켜면 목록을 이어 듣습니다. 영상 파일의 데이터 사용량은 줄지 않을 수 있습니다. 휴대폰의 절전 제한에 따라 재생이 멈출 수 있습니다.</p>
         <div id="cover-actions" class="cover-actions" hidden>
           <button id="choose-cover" type="button">이미지 선택 / 변경</button>
           <button id="reset-cover" type="button">기본 이미지</button>

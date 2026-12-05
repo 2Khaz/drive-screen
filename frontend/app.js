@@ -1,5 +1,5 @@
 import { nextQueue, reorderQueue, startQueue, reconcileQueue } from './queue.js';
-import { api, bootstrap, mediaAuth, setMediaFiles, connect, startLogin, openInBrowser, isDiscordActivity, takePlaybackResume, capturePlaybackResume } from './transport.js';
+import { api, bootstrap, mediaAuth, ensureSession, setMediaFiles, connect, startLogin, openInBrowser, isDiscordActivity, takePlaybackResume, capturePlaybackResume } from './transport.js';
 import { AudioPlayer } from './audio.js';
 import { CoverPip } from './cover-pip.js';
 import { CoverImages } from './covers.js';
@@ -27,6 +27,8 @@ let refreshing = false;
 let dialogAction;
 let changingPip = false;
 let openingBrowser = false;
+let listenOnly = false;
+try { listenOnly = localStorage.getItem('drive-screen-listen-only') === 'true'; } catch {}
 
 
 function notice(message = '', error = false) {
@@ -48,11 +50,12 @@ const activeMedia = () => audioMode ? audio : video;
 const player = {
   async load(id) {
     const file = filesById.get(id);
-    const nextAudio = file?.kind === 'audio';
+    const nextAudio = file?.kind === 'audio' || listenOnly;
     audioPlayer.close();
     if (!nextAudio || !audioMode) { coverPip.stop(); videoPlayer?.close(); }
     audioMode = nextAudio;
-    audio.hidden = $('audio-art').hidden = $('cover-actions').hidden = !nextAudio;
+    audio.hidden = $('audio-art').hidden = !nextAudio;
+    $('cover-actions').hidden = file?.kind !== 'audio';
     if (nextAudio) {
       covers.load(file).catch(error => { if (currentFile() === id && error.status !== 404) explain(error); });
       coverPip.start();
@@ -157,6 +160,9 @@ function renderLibrary() {
 }
 
 function renderTransport() {
+  $('listen-only').setAttribute('aria-pressed', String(listenOnly));
+  $('listen-only').hidden = filesById.get(currentFile())?.kind === 'audio';
+  $('listen-help').hidden = !listenOnly;
   const hasNext = Boolean(queue && (queue.index < queue.order.length - 1 || (repeat === 2 && queue.items.length)));
   $('previous').disabled = !queue;
   $('next').disabled = !hasNext;
@@ -191,7 +197,7 @@ async function continueInBrowser() {
   openingBrowser = true;
   $('open-browser').disabled = true;
   try {
-    await openInBrowser(currentFile() ? { fileId: currentFile(), time: activeMedia().currentTime, playlistId: selectedId, repeat, shuffle } : null);
+    await openInBrowser(currentFile() ? { fileId: currentFile(), time: activeMedia().currentTime, playlistId: selectedId, repeat, shuffle, listenOnly } : null);
     if (currentFile()) activeMedia().pause();
   } finally { openingBrowser = false; $('open-browser').disabled = false; }
 }
@@ -360,6 +366,7 @@ function resumePlayback() {
     if (list) selectedId = list.id;
     shuffle = resume.shuffle;
     repeat = resume.repeat;
+    if (typeof resume.listenOnly === 'boolean') setListenOnly(resume.listenOnly);
     begin(list ? playable(list.items) : library.map(file => file.id), resume.fileId, list?.name || '미디어 보관함', resume.time);
   } else if (resume) notice('이전 영상을 연결된 Drive 폴더에서 찾을 수 없습니다.', true);
 }
@@ -400,6 +407,16 @@ $('shuffle').addEventListener('click', () => {
 $('repeat').addEventListener('click', () => { repeat = (repeat + 1) % repeatModes.length; renderTransport(); });
 $('previous').addEventListener('click', previousVideo);
 $('next').addEventListener('click', advance);
+function setListenOnly(value) {
+  listenOnly = value;
+  try { localStorage.setItem('drive-screen-listen-only', String(value)); } catch {}
+}
+$('listen-only').addEventListener('click', () => {
+  const media = activeMedia(), time = media.currentTime, playing = !media.paused && !media.ended;
+  setListenOnly(!listenOnly);
+  if (currentFile()) loadCurrent(time, playing);
+  else renderTransport();
+});
 pipButton.addEventListener('click', async () => {
   changingPip = true;
   renderPip();
@@ -426,7 +443,7 @@ for (const name of ['play', 'pause', 'ended', 'loadedmetadata', 'timeupdate', 'r
 }
 audio.addEventListener('play', () => { if (audioMode && coverPip.stream) video.play().catch(() => {}); });
 audio.addEventListener('pause', () => { if (audioMode && coverPip.stream) video.pause(); });
-video.addEventListener('play', () => { if (audioMode && pipActive() && audio.paused) playVideo(); });
+video.addEventListener('play', () => { if (audioMode && pipActive() && audio.paused && audio.hasAttribute('src')) playVideo(); });
 video.addEventListener('pause', () => { if (audioMode && pipActive() && !audio.paused) audio.pause(); });
 if ('mediaSession' in navigator) {
   const seek = (position) => {
@@ -453,11 +470,11 @@ function ended(event) {
 video.addEventListener('ended', ended);
 audio.addEventListener('ended', ended);
 video.addEventListener('error', () => { if (!audioMode) notice('영상을 불러오지 못했습니다. 연결 상태와 파일 권한을 확인해 주세요.', true); });
-audio.addEventListener('error', () => { if (audioMode && audio.hasAttribute('src')) notice('MP3를 불러오지 못했습니다. 연결 상태를 확인하거나 외부 Chrome·Safari에서 다시 열어 주세요.', true); });
+audio.addEventListener('error', () => { if (audioMode && audio.hasAttribute('src')) notice('오디오를 불러오지 못했습니다. 연결 상태를 확인하거나 외부 브라우저에서 다시 열어 주세요.', true); });
 
 let savingCover = false;
 async function changeCover(selected) {
-  if (savingCover || !audioMode) return;
+  if (savingCover || filesById.get(currentFile())?.kind !== 'audio') return;
   const id = currentFile(), file = filesById.get(id);
   savingCover = true;
   $('choose-cover').disabled = $('reset-cover').disabled = true;
@@ -490,4 +507,14 @@ window.addEventListener('pageshow', event => {
   const saved = suspendedPlayback;
   suspendedPlayback = null;
   if (event.persisted && saved?.id === currentFile()) loadCurrent(saved.time, saved.playing);
+});
+// Active native audio can play without the MP4 buffer pump. Renew the app
+// session separately so a later track does not meet an overnight expiry.
+setInterval(() => {
+  if (queue && !activeMedia().paused) ensureSession().catch(explain);
+}, 15 * 60000);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || !queue) return;
+  ensureSession().catch(explain);
+  if (activeMedia().ended && (repeat !== 0 || queue.index < queue.order.length - 1)) ended({ target: activeMedia() });
 });
