@@ -11,7 +11,7 @@ const listPicker = $('list-picker');
 const dialog = $('list-dialog');
 const pipButton = $('pip');
 const standardPip = Boolean(document.pictureInPictureEnabled && video.requestPictureInPicture);
-const pipSupported = () => standardPip || Boolean(video.webkitSupportsPresentationMode?.('picture-in-picture'));
+const pipSupported = () => standardPip || Boolean(video.webkitSupportsPresentationMode?.('picture-in-picture')) || (audioMode && typeof video.webkitSetPresentationMode === 'function' && Boolean(coverPip.canvas.captureStream));
 const pipActive = () => document.pictureInPictureElement === video || video.webkitPresentationMode === 'picture-in-picture';
 const repeatModes = ['끔', '한 편', '전체'];
 let library = [];
@@ -58,7 +58,6 @@ const player = {
     $('cover-actions').hidden = file?.kind !== 'audio';
     if (nextAudio) {
       covers.load(file).catch(error => { if (currentFile() === id && error.status !== 404) explain(error); });
-      coverPip.start();
       await audioPlayer.load(id);
     } else {
       const version = loadVersion;
@@ -180,14 +179,15 @@ function renderTransport() {
 function renderPip() {
   const active = pipActive();
   const external = !pipSupported() && isDiscordActivity;
+  const ready = audioMode ? audio.readyState > 0 && Boolean(coverPip.canvas.captureStream) : video.videoWidth && video.readyState;
   pipButton.setAttribute('aria-pressed', String(active));
   pipButton.textContent = external ? '브라우저에서 PiP' : active ? '작은 창 닫기' : '작은 창(PiP)';
-  pipButton.disabled = changingPip || (!external && (!pipSupported() || (!active && (!video.videoWidth || !video.readyState))));
+  pipButton.disabled = changingPip || (!external && (!pipSupported() || (!active && !ready)));
   $('playback-help').textContent = external
     ? '이 Discord 화면은 작은 창을 지원하지 않습니다. ‘브라우저로 이어재생’으로 이동해 영상을 재생한 뒤 작은 창을 눌러 주세요.'
     : !pipSupported()
       ? '이 브라우저는 작은 창 기능을 제공하지 않습니다. 최신 Chrome(Android) 또는 Safari(iPhone)에서 플레이어 주소를 열어 주세요.'
-      : !video.readyState
+      : !ready
         ? '영상을 선택하고 재생하면 작은 창 버튼을 사용할 수 있습니다.'
         : '작은 창을 연 뒤 홈 화면으로 이동하면 다른 앱과 함께 볼 수 있습니다. 화면 잠금·절전·기기 설정에 따라 재생이 멈출 수 있습니다.';
 }
@@ -424,27 +424,38 @@ pipButton.addEventListener('click', async () => {
     if (!pipSupported() && isDiscordActivity) await continueInBrowser();
     else if (document.pictureInPictureElement === video) await document.exitPictureInPicture();
     else if (video.webkitPresentationMode === 'picture-in-picture') video.webkitSetPresentationMode('inline');
-    else if (standardPip) await video.requestPictureInPicture();
-    else video.webkitSetPresentationMode('picture-in-picture');
+    else {
+      if (audioMode) await coverPip.start();
+      if (standardPip) await video.requestPictureInPicture();
+      else video.webkitSetPresentationMode('picture-in-picture');
+    }
   } catch (error) {
     if (!pipSupported() && isDiscordActivity) explain(error);
     else notice(error.name === 'NotAllowedError' ? '재생기에서 영상을 시작한 뒤 작은 창 버튼을 눌러 주세요.' : '작은 창을 열 수 없습니다. 브라우저에서 열어 다시 시도해 주세요.', true);
   } finally {
     changingPip = false;
+    if (audioMode && !pipActive()) coverPip.stop();
     renderPip();
   }
 });
 for (const name of ['enterpictureinpicture', 'leavepictureinpicture', 'webkitpresentationmodechanged', 'loadedmetadata', 'emptied']) {
   video.addEventListener(name, renderPip);
 }
+function closeUnusedCoverVideo() {
+  if (!pipActive()) coverPip.stop();
+}
+video.addEventListener('leavepictureinpicture', closeUnusedCoverVideo);
+video.addEventListener('webkitpresentationmodechanged', closeUnusedCoverVideo);
+audio.addEventListener('loadedmetadata', renderPip);
+audio.addEventListener('emptied', renderPip);
 for (const name of ['play', 'pause', 'ended', 'loadedmetadata', 'timeupdate', 'ratechange', 'seeked']) {
   video.addEventListener(name, updateMediaSession);
   audio.addEventListener(name, updateMediaSession);
 }
 audio.addEventListener('play', () => { if (audioMode && coverPip.stream) video.play().catch(() => {}); });
 audio.addEventListener('pause', () => { if (audioMode && coverPip.stream) video.pause(); });
-video.addEventListener('play', () => { if (audioMode && pipActive() && audio.paused && audio.hasAttribute('src')) playVideo(); });
-video.addEventListener('pause', () => { if (audioMode && pipActive() && !audio.paused) audio.pause(); });
+// The cover stream is visual only. Browser/OS pauses of that stream must not
+// pause the actual audio. Playback controls are routed through Media Session.
 if ('mediaSession' in navigator) {
   const seek = (position) => {
     const media = activeMedia();

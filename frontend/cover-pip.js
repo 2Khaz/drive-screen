@@ -18,13 +18,15 @@ export class CoverPip {
     } else { ctx.fillStyle = '#c6b5ff'; ctx.font = '100px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('♫', canvas.width / 2, canvas.height / 2 + 35); }
     this.stream?.getVideoTracks()[0]?.requestFrame?.();
   }
-  start() {
-    if (this.stream || !this.canvas.captureStream) return;
+  async start() {
+    if (this.stream) { await this.video.play(); return; }
+    if (!this.canvas.captureStream) throw new Error('이 브라우저는 이미지 작은 창을 지원하지 않습니다.');
     this.oldMuted = this.video.muted;
     this.draw(); this.stream = this.canvas.captureStream(1);
     this.video.srcObject = this.stream; this.video.controls = false; this.video.muted = true;
-    this.video.play().catch(() => {});
     this.draw(); this.timer = setInterval(() => this.draw(), 1000);
+    try { await this.video.play(); }
+    catch (error) { this.stop(); throw error; }
   }
   stop() {
     if (!this.stream) return;
