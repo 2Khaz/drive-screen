@@ -114,15 +114,17 @@ public final class MainActivity extends Activity {
         if (controller == null) return;
         CharSequence title = controller.getMediaMetadata().title;
         nowPlaying.setText(title == null ? "파일을 골라 주세요" : title);
-        if (Build.VERSION.SDK_INT >= 31) setPictureInPictureParams(new PictureInPictureParams.Builder().setAspectRatio(new Rational(16,9)).setAutoEnterEnabled(controller.isPlaying()).build());
+        if (Build.VERSION.SDK_INT >= 31 && supportsPip()) setPictureInPictureParams(new PictureInPictureParams.Builder().setAspectRatio(new Rational(16,9)).setAutoEnterEnabled(controller.isPlaying()).build());
     }
+    private boolean supportsPip() { return getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE); }
     private void enterPip() {
+        if (!supportsPip()) { toast("이 기기는 작은 창을 지원하지 않습니다. 화면을 끄고 소리는 계속 들을 수 있습니다."); return; }
         if (controller == null || controller.getCurrentMediaItem() == null) { toast("파일을 먼저 재생해 주세요."); return; }
         Rect bounds = new Rect(); playerView.getGlobalVisibleRect(bounds);
         try { enterPictureInPictureMode(new PictureInPictureParams.Builder().setAspectRatio(new Rational(16,9)).setSourceRectHint(bounds).build()); }
         catch (Exception error) { toast("이 기기에서는 작은 창을 열 수 없습니다."); }
     }
-    @Override protected void onUserLeaveHint() { super.onUserLeaveHint(); if (Build.VERSION.SDK_INT < 31 && controller != null && controller.isPlaying()) enterPip(); }
+    @Override protected void onUserLeaveHint() { super.onUserLeaveHint(); if (Build.VERSION.SDK_INT < 31 && supportsPip() && controller != null && controller.isPlaying()) enterPip(); }
     @Override public void onPictureInPictureModeChanged(boolean inPip, Configuration config) {
         super.onPictureInPictureModeChanged(inPip, config);
         top.setVisibility(inPip ? View.GONE : View.VISIBLE); bottom.setVisibility(inPip ? View.GONE : View.VISIBLE);

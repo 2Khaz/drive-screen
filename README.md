@@ -37,6 +37,10 @@ Worker는 영상 파일을 중계하거나 저장하지 않습니다. Discord �
 - Drive 속도, 이용 제한, 네트워크에 따라 버퍼링이 생길 수 있습니다. 무버퍼링이나 무제한 전송을 보장하지 않습니다.
 - 큰 파일의 색인 처리에 메모리가 필요합니다. 초기 색인 다운로드는 32 MiB로 제한하며, DRM/손상된 파일은 지원하지 않습니다.
 
+## Android 앱
+
+화면을 끄고 재생목록을 이어 듣는 용도로 [Android APK](https://2khaz.github.io/drive-screen/downloads/drive-screen-1.0.0.apk)를 제공합니다. 앱의 **Discord 연결**에서 본인의 브라우저로 승인하면 기존 Drive 파일과 재생목록을 불러옵니다. 영상·MP3, 셔플·전체 반복, 잠금화면 제어와 native PiP를 지원합니다. Android 재생 서비스가 대기열을 관리하므로 다음 파일 전환이 브라우저 JavaScript에 의존하지 않습니다. [설치·사용·빌드 안내](android/README.md)를 참고하세요.
+
 ## 보안
 
 공개 저장소에는 영상, 서비스 계정 키, Discord 비밀 키, 개인 재생목록을 넣지 마세요. `.gitignore`는 로컬 인증 파일을 제외합니다.

@@ -98,4 +98,14 @@ public class BackgroundPlaybackTest {
     }
     @Test public void screenOffKeepsNativeQueuePlayingWithoutBrowser() throws Exception { verify(false); }
     @Test public void nativePipSurvivesMp4ToMp3AndRepeatWrap() throws Exception { verify(true); }
+    @Test public void encryptedLoginStorageSurvivesRecreationAndCanBeCleared() throws Exception {
+        SessionStore first=new SessionStore(context);
+        try {
+            first.put("qa-only", "synthetic-session-fixture");
+            SessionStore recreated=new SessionStore(context);
+            assertEquals("synthetic-session-fixture",recreated.get("qa-only"));
+            recreated.put("qa-only", "");
+            assertEquals("",first.get("qa-only"));
+        } finally { first.put("qa-only", ""); }
+    }
 }

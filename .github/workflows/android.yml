@@ -52,7 +52,8 @@ jobs:
           echo no | "$sdk_tools/avdmanager" create avd --force --name drive-screen --package 'system-images;android-35;google_apis;x86_64' --device pixel_6
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
           "$ANDROID_HOME/emulator/emulator" -avd drive-screen -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none -camera-front none > emulator.log 2>&1 &
-          adb wait-for-device
+          trap 'tail -n 100 emulator.log; adb logcat -d -t 100 || true' ERR
+          timeout 120 adb wait-for-device
           timeout 300 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2; done'
           adb shell input keyevent 82
           adb shell settings put global window_animation_scale 0
