@@ -5,7 +5,7 @@ let libraryCache;
 let libraryPending;
 
 class HttpError extends Error {
-  constructor(status, message) { super(message); this.status = status; }
+  constructor(status, message, code) { super(message); this.status = status; this.code = code; }
 }
 
 function encode64(bytes) {
@@ -53,7 +53,7 @@ async function hmacKey(env) {
 
 async function issueSession(env, user) {
   const header = encode64(encoder.encode(JSON.stringify({ alg: 'HS256', typ: 'JWT' })));
-  const payload = encode64(encoder.encode(JSON.stringify({ sub: user.id, name: user.name, aud: 'drive-screen', iat: now(), exp: now() + 8 * 3600 })));
+  const payload = encode64(encoder.encode(JSON.stringify({ sub: user.id, name: user.name, aud: 'drive-screen', iat: now(), exp: now() + 8 * 3600, ...(user.deviceId ? { device: user.deviceId } : {}) })));
   const data = `${header}.${payload}`;
   const signature = await crypto.subtle.sign('HMAC', await hmacKey(env), encoder.encode(data));
   return `${data}.${encode64(new Uint8Array(signature))}`;
@@ -62,16 +62,22 @@ async function issueSession(env, user) {
 async function requireUser(request, env) {
   const token = /^Bearer ([\w.-]+)$/.exec(request.headers.get('authorization') || '')?.[1];
   if (!token || token.length > 4096) throw new HttpError(401, 'Discord로 다시 로그인해 주세요.');
+  let payload;
   try {
     const parts = token.split('.');
     if (parts.length !== 3) throw new Error();
     const valid = await crypto.subtle.verify('HMAC', await hmacKey(env), decode64(parts[2]), encoder.encode(`${parts[0]}.${parts[1]}`));
     if (!valid) throw new Error();
     const header = JSON.parse(new TextDecoder().decode(decode64(parts[0])));
-    const payload = JSON.parse(new TextDecoder().decode(decode64(parts[1])));
+    payload = JSON.parse(new TextDecoder().decode(decode64(parts[1])));
     if (header.alg !== 'HS256' || payload.aud !== 'drive-screen' || !Number.isFinite(payload.exp) || payload.exp <= now() || !allowed(env, payload.sub)) throw new Error();
-    return { id: payload.sub, name: payload.name };
   } catch { throw new HttpError(401, 'Discord로 다시 로그인해 주세요.'); }
+  if (payload.device !== undefined) {
+    if (typeof payload.device !== 'string' || !/^[\da-f-]{36}$/.test(payload.device)) throw new HttpError(401, '기기 인증이 올바르지 않습니다.');
+    const device = await env.DB.prepare('SELECT id FROM native_devices WHERE id = ? AND owner = ?').bind(payload.device, payload.sub).first();
+    if (!device) throw new HttpError(401, '이 기기의 연결이 해제되었습니다.');
+  }
+  return { id: payload.sub, name: payload.name, ...(payload.device ? { deviceId: payload.device } : {}) };
 }
 
 async function discordLogin(env, code, redirectUri) {
@@ -143,6 +149,53 @@ async function approveNative(request, env, user) {
   const result = await env.DB.prepare('INSERT OR IGNORE INTO login_tickets (ticket, challenge, user_id, user_name, expires) VALUES (?, ?, ?, ?, ?)').bind(ticket, challenge, user.id, user.name, now() + 120).run();
   if (!result.meta.changes) throw new HttpError(409, '이미 승인한 연결입니다. 앱으로 돌아가 주세요.');
   return json({ approved: true });
+}
+
+const validDeviceId = id => typeof id === 'string' && /^[\da-f-]{36}$/.test(id);
+const deviceMessage = (id, nonce) => encoder.encode(`drive-screen-device-login/v1\n${id}\n${nonce}`);
+async function deviceKey(publicKey) {
+  if (typeof publicKey !== 'string' || !/^[\w-]{200,2048}$/.test(publicKey)) throw new HttpError(400, '기기 공개 키가 올바르지 않습니다.');
+  let key;
+  try { key = await crypto.subtle.importKey('spki', decode64(publicKey), { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']); }
+  catch { throw new HttpError(400, '기기 공개 키를 읽지 못했습니다.'); }
+  if (key.algorithm.modulusLength < 2048 || key.algorithm.modulusLength > 4096) throw new HttpError(400, '지원하지 않는 기기 키입니다.');
+  return key;
+}
+async function registerDevice(request, env, user) {
+  const { publicKey, label } = (await readJson(request)) || {};
+  await deviceKey(publicKey);
+  const hash = encode64(new Uint8Array(await crypto.subtle.digest('SHA-256', decode64(publicKey))));
+  await env.DB.prepare('INSERT OR IGNORE INTO native_devices (id, owner, user_name, label, public_key, key_hash, created, last_used) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(crypto.randomUUID(), user.id, user.name, String(label || 'Android 앱').slice(0, 80), publicKey, hash, now(), now()).run();
+  const device = await env.DB.prepare('SELECT id FROM native_devices WHERE owner = ? AND key_hash = ?').bind(user.id, hash).first();
+  if (!device) throw new HttpError(503, '기기 연결을 저장하지 못했습니다.');
+  return json({ deviceId: device.id, session: await issueSession(env, { ...user, deviceId: device.id }) });
+}
+async function challengeDevice(request, env) {
+  const { deviceId } = (await readJson(request)) || {};
+  if (!validDeviceId(deviceId)) throw new HttpError(401, '등록된 기기가 아닙니다.');
+  const device = await env.DB.prepare('SELECT owner FROM native_devices WHERE id = ?').bind(deviceId).first();
+  if (!device || !allowed(env, device.owner)) throw new HttpError(401, '이 기기의 연결이 해제되었습니다.', 'device_revoked');
+  const nonce = randomToken();
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM native_challenges WHERE expires <= ?').bind(now()),
+    env.DB.prepare('INSERT INTO native_challenges (nonce, device_id, expires) VALUES (?, ?, ?)').bind(nonce, deviceId, now() + 120),
+  ]);
+  return json({ nonce });
+}
+async function loginDevice(request, env) {
+  const { deviceId, nonce, signature } = (await readJson(request)) || {};
+  if (!validDeviceId(deviceId) || typeof nonce !== 'string' || !/^[\w-]{43}$/.test(nonce) || typeof signature !== 'string' || !/^[\w-]{256,1024}$/.test(signature)) throw new HttpError(401, '기기 인증을 다시 시도해 주세요.');
+  const device = await env.DB.prepare('SELECT owner, user_name, public_key FROM native_devices WHERE id = ?').bind(deviceId).first();
+  if (!device || !allowed(env, device.owner)) throw new HttpError(401, '이 기기의 연결이 해제되었습니다.', 'device_revoked');
+  const pending = await env.DB.prepare('SELECT nonce FROM native_challenges WHERE nonce = ? AND device_id = ? AND expires > ?').bind(nonce, deviceId, now()).first();
+  if (!pending) throw new HttpError(401, '기기 인증 요청이 만료됐습니다. 다시 시도해 주세요.', 'challenge_expired');
+  const verified = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', await deviceKey(device.public_key), decode64(signature), deviceMessage(deviceId, nonce));
+  if (!verified) throw new HttpError(401, '기기 인증을 확인하지 못했습니다.', 'device_proof_invalid');
+  const consumed = await env.DB.prepare('DELETE FROM native_challenges WHERE nonce = ? AND device_id = ? AND expires > ? RETURNING nonce').bind(nonce, deviceId, now()).first();
+  if (!consumed) throw new HttpError(401, '이미 사용한 기기 인증 요청입니다.', 'challenge_used');
+  const active = await env.DB.prepare('UPDATE native_devices SET last_used = ? WHERE id = ? AND owner = ? RETURNING id').bind(now(), deviceId, device.owner).first();
+  if (!active) throw new HttpError(401, '이 기기의 연결이 해제되었습니다.', 'device_revoked');
+  return json({ deviceId, session: await issueSession(env, { id: device.owner, name: device.user_name, deviceId }) });
 }
 
 async function googleToken(env, refresh = false) {
@@ -258,12 +311,23 @@ async function route(request, env) {
   if (method === 'GET' && path === '/auth/start') return authStart(url, env);
   if (method === 'GET' && path === '/auth/callback') return authCallback(url, env);
   if (method === 'POST' && path === '/auth/redeem') return redeemLogin(request, env);
+  if (method === 'POST' && path === '/native/challenge') return challengeDevice(request, env);
+  if (method === 'POST' && path === '/native/token') return loginDevice(request, env);
   if (method === 'POST' && path === '/discord-login') {
     const data = await readJson(request);
     const login = await discordLogin(env, data?.code);
     return json({ accessToken: login.accessToken, user: login.user, session: await issueSession(env, login.user) });
   }
   const user = await requireUser(request, env);
+  if (method === 'POST' && path === '/native/devices') return registerDevice(request, env, user);
+  if (method === 'GET' && path === '/native/devices') return json((await env.DB.prepare('SELECT id, label, created, last_used FROM native_devices WHERE owner = ? ORDER BY created DESC').bind(user.id).all()).results);
+  const nativeDevice = /^\/native\/devices\/([\da-f-]{36})$/.exec(path);
+  if (method === 'DELETE' && nativeDevice) {
+    const removed = await env.DB.prepare('DELETE FROM native_devices WHERE id = ? AND owner = ? RETURNING id').bind(nativeDevice[1], user.id).first();
+    if (!removed) throw new HttpError(404, '등록된 기기를 찾을 수 없습니다.');
+    await env.DB.prepare('DELETE FROM native_challenges WHERE device_id = ?').bind(removed.id).run();
+    return new Response(null, { status: 204 });
+  }
   if (method === 'POST' && path === '/native/approve') return approveNative(request, env, user);
   if (method === 'POST' && path === '/session/renew') return json({ session: await issueSession(env, user) });
   if (method === 'GET' && path === '/me') return json(user);
@@ -344,7 +408,7 @@ export default {
       response = request.method === 'OPTIONS' ? new Response(null, { status: 204 }) : await route(request, env);
     } catch (error) {
       if (!(error instanceof HttpError)) console.error('API request failed', error.name);
-      response = json({ error: error.status ? error.message : 'API 요청에 실패했습니다. 잠시 후 다시 시도해 주세요.' }, error.status || 502);
+      response = json({ error: error.status ? error.message : 'API 요청에 실패했습니다. 잠시 후 다시 시도해 주세요.', ...(error instanceof HttpError && error.code ? { code: error.code } : {}) }, error.status || 502);
     }
     const headers = new Headers(response.headers);
     headers.set('cache-control', 'private, no-store');

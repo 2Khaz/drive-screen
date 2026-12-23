@@ -30,6 +30,7 @@ test('owner auth, isolation, OAuth replay, signed commands, and direct-media aut
   const DB = database();
   DB.sqlite.exec(await readFile(new URL('../worker/migrations/0001_initial.sql', import.meta.url), 'utf8'));
   DB.sqlite.exec(await readFile(new URL('../worker/migrations/0002_audio_covers.sql', import.meta.url), 'utf8'));
+  DB.sqlite.exec(await readFile(new URL('../worker/migrations/0003_native_devices.sql', import.meta.url), 'utf8'));
   const env = { DB, SESSION_SECRET: secret, DISCORD_ALLOWED_USERS: 'owner,second', DISCORD_CLIENT_ID: 'sample', DISCORD_CLIENT_SECRET: 'test-only', DISCORD_GUILD_ID: 'guild', FRONTEND_URL: 'https://example.github.io/drive-screen/', PUBLIC_API_URL: 'https://api.example.workers.dev', DRIVE_FOLDER_ID: 'test-folder' };
   const owner = await session();
   const second = await session('second');
@@ -157,4 +158,43 @@ test('owner auth, isolation, OAuth replay, signed commands, and direct-media aut
     assert.equal((await (await signed({ ...command, guild_id: 'other' })).json()).data.flags, 64);
     assert.equal((await request('/interactions', { token: null, method: 'POST', data: { type: 1 } })).status, 401);
   } finally { Date.now = originalNow; globalThis.fetch = originalFetch; DB.sqlite.close(); }
+});
+
+test('remembered native devices restore expired access, consume challenges once, and honor revocation', async () => {
+  const DB=database();DB.sqlite.exec(await readFile(new URL('../worker/migrations/0003_native_devices.sql',import.meta.url),'utf8'));
+  const env={DB,SESSION_SECRET:secret,DISCORD_ALLOWED_USERS:'owner,second'};
+  const owner=await session(),second=await session('second');
+  const request=(path,body,token='',method='POST')=>worker.fetch(new Request('https://api.example/api/'+path,{method,headers:{...(token?{authorization:'Bearer '+token}:{}),...(body?{'content-type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})}),env);
+  const pair=await crypto.subtle.generateKey({name:'RSASSA-PKCS1-v1_5',modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:'SHA-256'},true,['sign','verify']);
+  const publicKey=encode(await crypto.subtle.exportKey('spki',pair.publicKey));
+  const originalNow=Date.now;
+  try{
+    assert.equal((await request('native/devices',{publicKey})).status,401);
+    const first=await(await request('native/devices',{publicKey,label:'Sample Android'},owner)).json();
+    assert.ok(first.deviceId);assert.equal((await request('me',null,first.session,'GET')).status,200);
+    const again=await(await request('native/devices',{publicKey},owner)).json();assert.equal(again.deviceId,first.deviceId);
+    assert.equal((await request('native/devices/'+first.deviceId,null,second,'DELETE')).status,404);
+    assert.deepEqual(await(await request('native/devices',null,second,'GET')).json(),[]);
+    Date.now=()=>originalNow()+400*86400000;
+    assert.equal((await request('me',null,first.session,'GET')).status,401,'short access expires normally');
+    const challenge=await(await request('native/challenge',{deviceId:first.deviceId})).json();
+    const sign=nonce=>crypto.subtle.sign('RSASSA-PKCS1-v1_5',pair.privateKey,Buffer.from(`drive-screen-device-login/v1\n${first.deviceId}\n${nonce}`));
+    const proof={deviceId:first.deviceId,nonce:challenge.nonce,signature:encode(await sign(challenge.nonce))};
+    assert.equal((await request('native/token',{...proof,signature:'A'.repeat(proof.signature.length)})).status,401);
+    const concurrent=await Promise.all([request('native/token',proof),request('native/token',proof)]);
+    assert.deepEqual(concurrent.map(r=>r.status).sort(),[200,401]);
+    const restored=await concurrent.find(r=>r.status===200).json();
+    assert.equal((await request('me',null,restored.session,'GET')).status,200,'device survives idle time without Discord');
+    assert.equal((await request('native/token',proof)).status,401);
+    const stale=await(await request('native/challenge',{deviceId:first.deviceId})).json();
+    DB.sqlite.prepare('UPDATE native_challenges SET expires = 1 WHERE nonce = ?').run(stale.nonce);
+    const expired=await request('native/token',{deviceId:first.deviceId,nonce:stale.nonce,signature:encode(await sign(stale.nonce))});assert.equal((await expired.json()).code,'challenge_expired');
+    assert.equal((await request('native/devices/'+first.deviceId,null,restored.session,'DELETE')).status,204);
+    assert.equal((await request('me',null,restored.session,'GET')).status,401,'revocation also rejects issued device access');
+    assert.equal((await(await request('native/challenge',{deviceId:first.deviceId})).json()).code,'device_revoked');
+    Date.now=originalNow;
+    const newDevice=await(await request('native/devices',{publicKey},owner)).json();
+    env.DISCORD_ALLOWED_USERS='second';
+    assert.equal((await request('native/challenge',{deviceId:newDevice.deviceId})).status,401,'removed account cannot silently reconnect');
+  }finally{Date.now=originalNow;DB.sqlite.close();}
 });

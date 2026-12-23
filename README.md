@@ -39,7 +39,7 @@ Worker는 영상 파일을 중계하거나 저장하지 않습니다. Discord �
 
 ## Android 앱
 
-화면을 끄고 재생목록을 이어 듣는 용도로 [Android APK](https://2khaz.github.io/drive-screen/downloads/drive-screen-1.0.0.apk)를 제공합니다. 앱의 **Discord 연결**에서 본인의 브라우저로 승인하면 기존 Drive 파일과 재생목록을 불러옵니다. 영상·MP3, 셔플·전체 반복, 잠금화면 제어와 native PiP를 지원합니다. Android 재생 서비스가 대기열을 관리하므로 다음 파일 전환이 브라우저 JavaScript에 의존하지 않습니다. [설치·사용·빌드 안내](android/README.md)를 참고하세요.
+화면을 끄고 재생목록을 이어 듣는 용도로 [Android APK](https://2khaz.github.io/drive-screen/downloads/drive-screen-1.1.0.apk)를 제공합니다. 앱의 **Discord 연결**에서 본인의 브라우저로 한 번 승인하면 기존 Drive 파일과 재생목록을 불러오며, 이후에는 저장한 기기 인증으로 자동 로그인합니다. 영상·MP3, 셔플·전체 반복, 잠금화면 제어와 native PiP를 지원합니다. Android 재생 서비스가 대기열을 관리하므로 다음 파일 전환이 브라우저 JavaScript에 의존하지 않습니다. [설치·사용·빌드 안내](android/README.md)를 참고하세요.
 
 ## 보안
 

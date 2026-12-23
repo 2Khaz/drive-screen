@@ -48,6 +48,7 @@ public final class MainActivity extends Activity {
     private LinearLayout root, top, bottom;
     private PlayerView playerView;
     private TextView status, nowPlaying;
+    private Button connectButton;
     private Spinner sourcePicker;
     private EditText search;
     private ArrayAdapter<String> sources, rows;
@@ -69,7 +70,7 @@ public final class MainActivity extends Activity {
         top = new LinearLayout(this); top.setOrientation(LinearLayout.VERTICAL); root.addView(top);
         top.addView(text("Drive Screen", 25));
         status = text("Discord로 연결하면 Drive 파일과 재생목록을 불러옵니다.", 13); top.addView(status);
-        LinearLayout account = row(top); button("Discord 연결", account, this::startPair); button("새로고침", account, this::refreshLibrary); button("메뉴", account, this::menu);
+        LinearLayout account = row(top); connectButton=button("Discord 연결", account, this::startPair); button("새로고침", account, this::refreshLibrary); button("메뉴", account, this::menu);
         playerView = new PlayerView(this); playerView.setDefaultArtwork(getDrawable(io.github.khaz.drivescreen.R.drawable.ic_drive_screen));
         playerView.setShowShuffleButton(true); playerView.setRepeatToggleModes(RepeatModeUtil.REPEAT_TOGGLE_MODE_ONE | RepeatModeUtil.REPEAT_TOGGLE_MODE_ALL);
         playerView.setKeepContentOnPlayerReset(true);
@@ -101,7 +102,8 @@ public final class MainActivity extends Activity {
             } catch (Exception error) { status.setText("재생 서비스를 열지 못했습니다. 앱을 다시 열어 주세요."); }
         }, this::runOnUiThread);
     }
-    @Override protected void onResume() { super.onResume(); resumed = true; pollPair(); if (api.connected() && !loaded) refreshLibrary(); }
+    private void updateConnection() { connectButton.setText(api.connected()?"연결됨":"Discord 연결");connectButton.setEnabled(!api.connected()); }
+    @Override protected void onResume() { super.onResume(); resumed = true; updateConnection();pollPair(); if (api.connected() && !loaded) refreshLibrary(); }
     @Override protected void onPause() { resumed = false; handler.removeCallbacks(poll); super.onPause(); }
     @Override protected void onStop() {
         playerView.setPlayer(null); controller = null;
@@ -182,9 +184,9 @@ public final class MainActivity extends Activity {
                     if (fileData != null) for (int i=0;i<fileData.length();i++) { JSONObject f=fileData.optJSONObject(i); if (f!=null && NativeRules.fileId(f.optString("id"))) { files.add(f); byId.put(f.optString("id"),f); } }
                     if (listData != null) for (int i=0;i<listData.length();i++) { JSONObject p=listData.optJSONObject(i); if(p!=null){playlists.add(p);sources.add(p.optString("name"));} }
                     sourcePicker.setSelection(Math.max(0, Math.min(selected, sources.getCount()-1)));
-                    loaded = true; status.setText("Drive 연결됨 · " + data.optJSONObject("user").optString("name") + " · " + files.size() + "개"); renderFiles();
+                    loaded = true;updateConnection(); status.setText("Drive 연결됨 · " + data.optJSONObject("user").optString("name") + (api.remembered()?" · 자동 로그인":"") + " · " + files.size() + "개"); renderFiles();
                 });
-            } catch (Exception error) { runOnUiThread(() -> { loading=false; if(!isDestroyed())status.setText(error.getMessage()==null?"목록을 불러오지 못했습니다.":error.getMessage()); }); }
+            } catch (Exception error) { runOnUiThread(() -> { loading=false; if(!isDestroyed()){updateConnection();status.setText(error.getMessage()==null?"목록을 불러오지 못했습니다.":error.getMessage());} }); }
         });
     }
     private JSONObject selectedList() { int pos=sourcePicker.getSelectedItemPosition()-1; return pos>=0&&pos<playlists.size()?playlists.get(pos):null; }
@@ -217,7 +219,7 @@ public final class MainActivity extends Activity {
             else if(action.equals("현재 목록 삭제"))new AlertDialog.Builder(this).setMessage("이 재생목록을 삭제하시겠어요?").setNegativeButton("취소",null).setPositiveButton("삭제",(x,y)->mutate("playlists/"+list.optString("id"),"DELETE",null)).show();
             else {
                 if(controller!=null){controller.stop();controller.clearMediaItems();}
-                network.execute(()->{try{api.logout();runOnUiThread(()->{loaded=false;files.clear();playlists.clear();byId.clear();sources.clear();sources.add("미디어 보관함");renderFiles();status.setText("로그아웃했습니다.");});}catch(Exception error){runOnUiThread(()->toast("로그아웃을 완료하지 못했습니다."));}});
+                network.execute(()->{try{api.logout();runOnUiThread(()->{loaded=false;files.clear();playlists.clear();byId.clear();sources.clear();sources.add("미디어 보관함");renderFiles();updateConnection();status.setText("로그아웃했습니다.");});}catch(Exception error){runOnUiThread(()->toast("로그아웃을 완료하지 못했습니다."));}});
             }
         }).show();
     }
