@@ -49,6 +49,12 @@ public class BackgroundPlaybackTest {
         for(ActivityManager.RunningServiceInfo service:manager.getRunningServices(50))if(service.service.getClassName().equals(PlaybackService.class.getName()))return service.foreground;
         return false;
     }
+    private void screenshot(String name) throws Exception {
+        android.graphics.Bitmap bitmap=instrumentation.getUiAutomation().takeScreenshot();
+        if(bitmap==null)return;
+        File directory=new File(context.getExternalFilesDir(null),"qa");directory.mkdirs();
+        try(FileOutputStream out=new FileOutputStream(new File(directory,name))){bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out);}finally{bitmap.recycle();}
+    }
     private void verify(boolean pip) throws Exception {
         AtomicReference<MainActivity> activity=new AtomicReference<>();
         AtomicReference<com.google.common.util.concurrent.ListenableFuture<MediaController>> future=new AtomicReference<>();
@@ -68,9 +74,11 @@ public class BackgroundPlaybackTest {
                 player.prepare();player.play();
             });
             waitFor(()->{AtomicReference<Boolean> ready=new AtomicReference<>(false);main(()->ready.set(player.isPlaying()));return ready.get();},20000);
+            screenshot("native-player.png");
             if(pip){
                 shell("input keyevent KEYCODE_HOME");
                 waitFor(()->{AtomicReference<Boolean> state=new AtomicReference<>(false);main(()->state.set(activity.get().isInPictureInPictureMode()));return state.get();},10000);
+                screenshot("native-pip.png");
             }else{
                 shell("input keyevent KEYCODE_SLEEP");
                 waitFor(()->!((PowerManager)context.getSystemService(Context.POWER_SERVICE)).isInteractive(),5000);
@@ -80,6 +88,7 @@ public class BackgroundPlaybackTest {
             assertNull("synthetic media playback error",failure.get());
             assertEquals(Arrays.asList("fixture-video","fixture-audio","fixture-video"),new ArrayList<>(transitions.subList(0,3)));
             if(!pip)assertFalse("screen stayed off across both file changes",((PowerManager)context.getSystemService(Context.POWER_SERVICE)).isInteractive());
+            else {AtomicReference<Boolean> stillPip=new AtomicReference<>(false);main(()->stillPip.set(activity.get().isInPictureInPictureMode()));assertTrue("PiP stayed open across both file changes",stillPip.get());}
             System.out.println("DRIVE_SCREEN_VERIFIED mode="+(pip?"pip":"screen-off")+" transitions=video,audio,video foregroundService=true");
             main(()->{player.stop();player.clearMediaItems();});
         }finally{
