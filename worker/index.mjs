@@ -136,6 +136,15 @@ async function redeemLogin(request, env) {
   return json({ user, session: await issueSession(env, user) });
 }
 
+async function approveNative(request, env, user) {
+  const { ticket, challenge } = (await readJson(request)) || {};
+  if (!/^[\w-]{43}$/.test(ticket || '') || !/^[\w-]{43}$/.test(challenge || '')) throw new HttpError(400, '앱에서 연결을 다시 시작해 주세요.');
+  await env.DB.prepare('DELETE FROM login_tickets WHERE expires < ?').bind(now()).run();
+  const result = await env.DB.prepare('INSERT OR IGNORE INTO login_tickets (ticket, challenge, user_id, user_name, expires) VALUES (?, ?, ?, ?, ?)').bind(ticket, challenge, user.id, user.name, now() + 120).run();
+  if (!result.meta.changes) throw new HttpError(409, '이미 승인한 연결입니다. 앱으로 돌아가 주세요.');
+  return json({ approved: true });
+}
+
 async function googleToken(env, refresh = false) {
   if (!env.GOOGLE_SERVICE_ACCOUNT_JSON) throw new HttpError(503, 'Drive 인증 설정이 필요합니다.');
   if (!refresh && googleCache?.source === env.GOOGLE_SERVICE_ACCOUNT_JSON && googleCache.expiresAt > Date.now() + 60000) return googleCache;
@@ -255,6 +264,7 @@ async function route(request, env) {
     return json({ accessToken: login.accessToken, user: login.user, session: await issueSession(env, login.user) });
   }
   const user = await requireUser(request, env);
+  if (method === 'POST' && path === '/native/approve') return approveNative(request, env, user);
   if (method === 'POST' && path === '/session/renew') return json({ session: await issueSession(env, user) });
   if (method === 'GET' && path === '/me') return json(user);
   if (method === 'GET' && path === '/bootstrap') {

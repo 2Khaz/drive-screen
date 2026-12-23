@@ -8,10 +8,10 @@
   <title>Drive Screen</title>
   <link rel="icon" type="image/png" href="./icon-small.png">
   <link rel="stylesheet" href="./styles.css?v=797ca028a7f9">
-  <link rel="modulepreload" href="./chunks/chunk-GFTFON4D.js">
+  <link rel="modulepreload" href="./chunks/chunk-3E3C4LQK.js">
   <link rel="modulepreload" href="./chunks/chunk-VC46IEJQ.js">
   <script id="player-config" type="application/json">{"apiBase":"https://drive-screen-api.tripletrio97.workers.dev","discordClientId":"1570093167427059752"}</script>
-  <script type="module" src="./app.js?v=09877d0be50d"></script>
+  <script type="module" src="./app.js?v=abfe3a7167b1"></script>
 </head>
 <body>
   <header class="masthead">
@@ -21,6 +21,14 @@
   <main>
     <div id="notice" role="status" hidden></div>
     <button id="login" class="primary" type="button" hidden>Discord로 로그인</button>
+    <section id="native-pair" class="panel" hidden aria-label="Android 앱 연결">
+      <h2>Android 앱 연결</h2>
+      <p id="native-pair-description"></p>
+      <button id="native-approve" class="primary" type="button" disabled>이 앱 연결 승인</button>
+      <button id="native-cancel" type="button">취소</button>
+      <a id="native-return" href="drivescreen://connected" hidden>앱으로 돌아가기</a>
+      <p id="native-pair-status" role="status">Discord 로그인 후 승인할 수 있습니다.</p>
+    </section>
     <section id="browser-handoff" class="browser-handoff" aria-label="브라우저 재생" hidden>
       <button id="open-browser" class="primary" type="button">브라우저로 이어재생</button>
       <p>다른 앱과 함께 보려면 Chrome(Android) 또는 Safari(iPhone)에서 영상을 재생한 뒤 작은 창을 눌러 주세요. 선택한 영상과 재생 위치를 이어갑니다.</p>

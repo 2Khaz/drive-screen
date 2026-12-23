@@ -3,6 +3,7 @@ import { api, bootstrap, mediaAuth, ensureSession, setMediaFiles, connect, start
 import { AudioPlayer } from './audio.js';
 import { CoverPip } from './cover-pip.js';
 import { CoverImages } from './covers.js';
+import { nativePair, clearNativePair } from './native-pair.js';
 
 const $ = (id) => document.getElementById(id);
 const video = $('video');
@@ -377,6 +378,13 @@ function setLibrary(files) {
 
 async function init() {
   const connected = await connect();
+  const pair = nativePair();
+  $('native-pair').hidden = !pair;
+  if (pair) {
+    $('native-pair-description').textContent = `앱의 연결 코드가 ${pair.ticket.slice(0, 8)}인지 확인한 후 승인해 주세요. 본인의 앱에서 시작한 요청만 승인하세요.`;
+    $('native-approve').disabled = !connected || connected === 'pending';
+    if (connected && connected !== 'pending') $('native-pair-status').textContent = '승인하면 이 Android 앱에서 Drive Screen을 재생할 수 있습니다.';
+  }
   if (connected === 'pending') { $('connection').textContent = '배포 준비 중'; notice('서버 연결을 준비 중입니다. 배포가 끝난 뒤 다시 열어 주세요.'); return; }
   if (!connected) { $('connection').textContent = '로그인 필요'; return; }
   const { user, files, playlists: lists } = await bootstrap();
@@ -540,6 +548,19 @@ $('reset-cover').addEventListener('click', () => changeCover(null));
 init().catch((error) => { $('connection').textContent = '연결 실패'; explain(error); });
 
 $('login').addEventListener('click', () => startLogin().catch(explain));
+$('native-cancel').addEventListener('click', () => { clearNativePair(); $('native-pair').hidden = true; });
+$('native-approve').addEventListener('click', async () => {
+  const pair = nativePair();
+  if (!pair) { $('native-pair-status').textContent = '연결 요청이 만료됐습니다. 앱에서 다시 연결해 주세요.'; return; }
+  $('native-approve').disabled = true;
+  try {
+    await api('native/approve', { method: 'POST', data: pair });
+    clearNativePair();
+    $('native-pair-status').textContent = '승인했습니다. 2분 안에 Android 앱으로 돌아가 주세요.';
+    $('native-return').hidden = false;
+    $('native-cancel').hidden = true;
+  } catch (error) { $('native-approve').disabled = false; $('native-pair-status').textContent = error.message; }
+});
 $('browser-handoff').hidden = !isDiscordActivity;
 $('open-browser').addEventListener('click', () => continueInBrowser().catch(explain));
 window.addEventListener('hashchange', () => {

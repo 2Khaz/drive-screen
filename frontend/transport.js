@@ -2,6 +2,7 @@ import { parseResume, playbackLink } from './handoff.js';
 import { MediaAccess } from './media-access.js';
 import { request } from './request.js';
 import { SessionRenewal } from './session-renewal.js';
+import { captureNativePair } from './native-pair.js';
 
 const storageKey = 'drive-screen-session';
 let config;
@@ -79,6 +80,7 @@ export function capturePlaybackResume() {
 }
 
 export async function connect() {
+  captureNativePair();
   capturePlaybackResume();
   const inline = document.getElementById('player-config');
   if (inline) config = JSON.parse(inline.textContent);

@@ -11,3 +11,7 @@ wrangler.local.jsonc
 .wrangler/
 test/fixtures/
 *.log
+android/.gradle/
+android/**/build/
+android/local.properties
+.android-signing/
