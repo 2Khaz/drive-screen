@@ -47,6 +47,8 @@ const coverPip = new CoverPip(video, $('audio-art'));
 const covers = new CoverImages($('audio-art'), updateMetadata);
 let audioMode = false;
 let loadingMedia = false;
+let upcomingQueue;
+let lastAudioPreparation = 0;
 const activeMedia = () => audioMode ? audio : video;
 const player = {
   async load(id) {
@@ -90,6 +92,26 @@ function updateMetadata() {
 function selectedList() { return playlists.find(({ id }) => id === selectedId); }
 function currentFile() { return queue?.order[queue.index]; }
 function playable(items) { return items.filter((id) => filesById.has(id)); }
+
+function nextPlaybackQueue() {
+  if (!queue) return null;
+  if (upcomingQueue?.from !== queue || upcomingQueue.repeat !== repeat || upcomingQueue.shuffle !== shuffle) {
+    upcomingQueue = { from: queue, repeat, shuffle, next: nextQueue(queue, repeat === 2, shuffle) };
+  }
+  return upcomingQueue.next;
+}
+
+function prepareUpcomingAudio() {
+  // Let the native player repeat a single file without an ended/JS round trip.
+  audio.loop = Boolean(audioMode && filesById.has(currentFile()) && (repeat === 1 || (repeat === 2 && queue?.items.length === 1 && queue.items[0] === currentFile())));
+  if (loadingMedia) return;
+  lastAudioPreparation = Date.now();
+  if (!audioMode || !queue || audio.loop) { audioPlayer.cancelPreparation(); return; }
+  const next = nextPlaybackQueue();
+  const id = next?.order[next.index];
+  if (id) audioPlayer.prepare(id).catch(() => {});
+  else audioPlayer.cancelPreparation();
+}
 
 function setMediaAction(action, handler) {
   try { navigator.mediaSession.setActionHandler(action, handler); }
@@ -182,6 +204,7 @@ function renderTransport() {
     setMediaAction('previoustrack', queue ? previousVideo : null);
     setMediaAction('nexttrack', hasNext ? advance : null);
   }
+  prepareUpcomingAudio();
 }
 
 function renderPip() {
@@ -319,7 +342,7 @@ async function loadCurrent(startTime = 0, autoplay = true) {
     notice();
     if (autoplay) playVideo();
   } catch (error) { if (error.name !== 'AbortError' && version === loadVersion) explain(error); }
-  finally { if (version === loadVersion) loadingMedia = false; }
+  finally { if (version === loadVersion) { loadingMedia = false; prepareUpcomingAudio(); } }
 }
 
 function begin(ids, selected, name, startTime = 0) {
@@ -332,7 +355,7 @@ function begin(ids, selected, name, startTime = 0) {
 
 function advance() {
   if (!queue) return;
-  const next = nextQueue(queue, repeat === 2, shuffle);
+  const next = nextPlaybackQueue();
   if (!next) return;
   queue = next;
   loadCurrent();
@@ -466,6 +489,7 @@ audio.addEventListener('play', () => { if (audioMode && coverPip.stream) video.p
 // A track ends with a pause event before ended. Keep the cover alive during
 // that handoff; pausing it can make mobile PiP disappear before next starts.
 audio.addEventListener('pause', () => { if (audioMode && coverPip.stream && audio.paused && !audio.ended && !loadingMedia) video.pause(); });
+audio.addEventListener('timeupdate', () => { if (Date.now() - lastAudioPreparation > 30000) prepareUpcomingAudio(); });
 // The cover stream is visual only. Browser/OS pauses of that stream must not
 // pause the actual audio. Playback controls are routed through Media Session.
 if ('mediaSession' in navigator) {
@@ -486,7 +510,7 @@ if ('mediaSession' in navigator) {
   }
 }
 function ended(event) {
-  if (event.target !== activeMedia()) return;
+  if (loadingMedia || event.target !== activeMedia() || !activeMedia().ended) return;
   if (repeat === 1 && filesById.has(currentFile())) { activeMedia().currentTime = 0; playVideo(); }
   else advance();
 }

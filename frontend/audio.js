@@ -34,27 +34,60 @@ async function workerRegistration() {
 
 export class AudioPlayer {
   constructor(audio) { this.audio = audio; }
+  release(state) {
+    if (!state) return;
+    state.controller.abort();
+    if (providers.get(state.id) === state.authorize) providers.delete(state.id);
+  }
   close({ preserveElement = false } = {}) {
+    this.release(this.prepared); this.prepared = null;
     if (!this.state) return;
-    const { id, controller } = this.state;
-    controller.abort(); providers.delete(id);
+    this.release(this.state);
     if (!preserveElement) { this.audio.pause(); this.audio.removeAttribute('src'); this.audio.load(); }
     this.state = null;
   }
-  async load(id) {
-    this.close({ preserveElement: true });
+  create(id) {
     const state = { id, controller: new AbortController(), auth: null };
-    this.state = state;
     const authorize = async force => {
       if (state.controller.signal.aborted) throw new DOMException('재생이 변경됐습니다.', 'AbortError');
-      if (force || !state.auth || state.auth.expiresAt < Date.now() + 60000) state.auth = await mediaAuth(id, { force, signal: state.controller.signal });
+      // MediaAccess shares the latest credential across current and prepared
+      // files, including a token refreshed after another file received a 401.
+      state.auth = await mediaAuth(id, { force, signal: state.controller.signal });
+      state.controller.signal.throwIfAborted();
       return state.auth;
     };
-    const [, registration] = await Promise.all([authorize(false), workerRegistration()]);
-    if (state.controller.signal.aborted) throw new DOMException('재생이 변경됐습니다.', 'AbortError');
-    providers.set(id, authorize);
-    const extension = state.auth.file.kind === 'video' ? 'mp4' : 'mp3';
-    this.audio.src = new URL(`__audio/${encodeURIComponent(id)}.${extension}`, registration.scope).href;
+    state.authorize = authorize;
+    state.promise = Promise.all([authorize(false), workerRegistration()]).then(([, registration]) => {
+      state.controller.signal.throwIfAborted();
+      providers.set(id, authorize);
+      const extension = state.auth.file.kind === 'video' ? 'mp4' : 'mp3';
+      state.url = new URL(`__audio/${encodeURIComponent(id)}.${extension}`, registration.scope).href;
+      state.ready = true;
+      return state;
+    });
+    // Cancellation can happen before a caller starts waiting for preparation.
+    state.promise.catch(() => { state.failed = true; });
+    return state;
+  }
+  prepare(id) {
+    if (this.state?.id === id) return Promise.resolve(this.state);
+    const prepared = this.prepared;
+    if (prepared?.id === id && !prepared.failed && !prepared.controller.signal.aborted && (!prepared.ready || prepared.auth.expiresAt > Date.now() + 90000)) return prepared.promise;
+    this.release(prepared);
+    this.prepared = this.create(id);
+    return this.prepared.promise;
+  }
+  cancelPreparation() { this.release(this.prepared); this.prepared = null; }
+  async load(id) {
+    const prepared = this.prepared?.id === id && !this.prepared.failed && this.prepared.auth?.expiresAt > Date.now() + 60000 ? this.prepared : null;
+    if (prepared) this.prepared = null;
+    this.close({ preserveElement: true });
+    const state = this.state = prepared || this.create(id);
+    // A prepared successor is attached in the ended event's turn, before any
+    // network or worker-registration wait can release background audio focus.
+    if (!state.ready) await state.promise;
+    state.controller.signal.throwIfAborted();
+    this.audio.src = state.url;
     this.audio.load();
   }
 }
