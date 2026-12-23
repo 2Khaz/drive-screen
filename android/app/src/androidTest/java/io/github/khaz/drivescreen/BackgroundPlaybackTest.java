@@ -52,6 +52,15 @@ public class BackgroundPlaybackTest {
     private void screenshot(String name) throws Exception {
         android.graphics.Bitmap bitmap=instrumentation.getUiAutomation().takeScreenshot();
         if(bitmap==null)return;
+        if(android.os.Build.VERSION.SDK_INT>=29){
+            android.content.ContentValues values=new android.content.ContentValues();
+            values.put(android.provider.MediaStore.Images.Media.DISPLAY_NAME,name);
+            values.put(android.provider.MediaStore.Images.Media.MIME_TYPE,"image/png");
+            values.put(android.provider.MediaStore.Images.Media.RELATIVE_PATH,"Pictures/DriveScreenQA");
+            android.net.Uri uri=context.getContentResolver().insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values);
+            if(uri!=null)try(java.io.OutputStream out=context.getContentResolver().openOutputStream(uri)){bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out);}
+            bitmap.recycle();return;
+        }
         File directory=new File(context.getExternalFilesDir(null),"qa");directory.mkdirs();
         try(FileOutputStream out=new FileOutputStream(new File(directory,name))){bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out);}finally{bitmap.recycle();}
     }

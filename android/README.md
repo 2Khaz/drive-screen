@@ -30,6 +30,6 @@ JDK 17 이상, Android SDK 36을 사용합니다.
 ./gradlew assembleRelease testDebugUnitTest lintRelease
 ```
 
-GitHub Actions의 **Android APK** 작업이 APK·단위 검사·Lint와 Android 15 에뮬레이터 검사를 수행합니다. 기기 검사는 직접 생성한 MP4·MP3만 사용하며 개인 Drive 파일을 재생하지 않습니다. `KEYCODE_SLEEP`으로 화면을 끈 상태의 MP4→MP3→MP4 전환, foreground 서비스 유지, PiP 중 파일 전환을 확인하도록 구성했습니다. 실제 Samsung 기기에서의 확인은 별도로 필요합니다.
+GitHub Actions의 **Android APK** 작업이 APK·단위 검사·Lint와 Android 15 에뮬레이터 검사를 수행합니다. 직접 생성한 MP4·MP3로 `KEYCODE_SLEEP`으로 화면을 끈 상태의 MP4→MP3→MP4 전환, foreground 서비스 유지, PiP 중 파일 전환과 암호화한 로그인 정보 저장·복원·삭제를 확인했습니다. 세 기기 검사는 모두 통과했으며 개인 Drive 파일은 재생하지 않았습니다. 실제 Samsung 기기에서의 확인은 별도로 필요합니다.
 
 릴리스 서명은 로컬에서 수행합니다. `.android-signing/`의 비공개 키를 보관해야 이후 같은 앱으로 업데이트할 수 있습니다. 키와 비밀번호는 저장소·APK·CI 아티팩트에 포함하지 않습니다. 서명 도구는 `scripts/SignAndroid.java`이며 Google의 `apksig` 라이브러리를 사용합니다.
