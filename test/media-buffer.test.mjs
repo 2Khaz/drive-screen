@@ -8,6 +8,40 @@ const built = await build({ entryPoints: ['frontend/media.js'], bundle: true, wr
 } }] });
 const { DrivePlayer } = await import('data:text/javascript;base64,' + Buffer.from(built.outputFiles[0].contents).toString('base64'));
 
+function teardownFixture() {
+  const calls = [];
+  const video = {
+    removeEventListener: name => calls.push(['unlisten', name]),
+    pause: () => calls.push(['pause']),
+    removeAttribute: name => calls.push(['remove', name]),
+    load: () => calls.push(['load']),
+  };
+  const state = { controller: new AbortController(), fetchController: new AbortController(), parser: { stop: () => calls.push(['stop']) }, objectUrl: 'blob:qa-old' };
+  const player = new DrivePlayer(video, error => { throw error; });
+  player.state = state;
+  return { player, state, calls };
+}
+
+test('source replacement releases the old pipeline without blanking the PiP element', () => {
+  const { player, state, calls } = teardownFixture();
+  player.close({ preserveElement: true });
+  assert.equal(state.controller.signal.aborted, true);
+  assert.equal(state.fetchController.signal.aborted, true);
+  assert.equal(player.state, null);
+  assert.deepEqual(calls, [['stop'], ['unlisten', 'seeking']]);
+  player.close();
+  assert.equal(calls.length, 2, 'released state is not disposed twice');
+});
+
+test('closing playback still clears the media element and cancels its work', () => {
+  const { player, state, calls } = teardownFixture();
+  player.close();
+  assert.equal(state.controller.signal.aborted, true);
+  assert.equal(state.fetchController.signal.aborted, true);
+  assert.equal(player.state, null);
+  assert.deepEqual(calls, [['stop'], ['unlisten', 'seeking'], ['pause'], ['remove', 'src'], ['load']]);
+});
+
 function fixture(time = 0, initialStart = 0) {
   const controller = new AbortController();
   let start = initialStart, end = 300;

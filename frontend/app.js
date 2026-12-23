@@ -46,25 +46,33 @@ const audioPlayer = new AudioPlayer(audio);
 const coverPip = new CoverPip(video, $('audio-art'));
 const covers = new CoverImages($('audio-art'), updateMetadata);
 let audioMode = false;
+let loadingMedia = false;
 const activeMedia = () => audioMode ? audio : video;
 const player = {
   async load(id) {
+    const version = loadVersion;
     const file = filesById.get(id);
     const nextAudio = file?.kind === 'audio' || listenOnly;
-    audioPlayer.close();
-    if (!nextAudio || !audioMode) { coverPip.stop(); videoPlayer?.close(); }
+    const keepPip = pipActive();
+    if (!nextAudio) audioPlayer.close();
+    else videoPlayer?.close({ preserveElement: keepPip });
     audioMode = nextAudio;
     audio.hidden = $('audio-art').hidden = !nextAudio;
     $('cover-actions').hidden = file?.kind !== 'audio';
     if (nextAudio) {
       covers.load(file).catch(error => { if (currentFile() === id && error.status !== 404) explain(error); });
+      if (!keepPip) coverPip.stop();
+      else if (!coverPip.stream) await coverPip.start();
+      if (version !== loadVersion) throw new DOMException('재생 요청이 바뀌었습니다.', 'AbortError');
       await audioPlayer.load(id);
     } else {
-      const version = loadVersion;
       const [module] = await Promise.all([prepareVideo(), mediaAuth(id)]);
       if (version !== loadVersion) throw new DOMException('재생 요청이 바뀌었습니다.', 'AbortError');
       videoPlayer ||= new module.DrivePlayer(video, explain);
-      await videoPlayer.load(id);
+      const loading = videoPlayer.load(id);
+      // Detach the cover only after the replacement MP4 source is attached.
+      coverPip.stop({ preserveElement: true });
+      await loading;
     }
   },
   close() { ++loadVersion; audioPlayer.close(); coverPip.stop(); videoPlayer?.close(); },
@@ -289,6 +297,7 @@ function playVideo() {
 
 async function loadCurrent(startTime = 0, autoplay = true) {
   const version = ++loadVersion;
+  loadingMedia = true;
   const id = currentFile();
   $('placeholder').hidden = true;
   video.hidden = false;
@@ -310,6 +319,7 @@ async function loadCurrent(startTime = 0, autoplay = true) {
     notice();
     if (autoplay) playVideo();
   } catch (error) { if (error.name !== 'AbortError' && version === loadVersion) explain(error); }
+  finally { if (version === loadVersion) loadingMedia = false; }
 }
 
 function begin(ids, selected, name, startTime = 0) {
@@ -453,7 +463,9 @@ for (const name of ['play', 'pause', 'ended', 'loadedmetadata', 'timeupdate', 'r
   audio.addEventListener(name, updateMediaSession);
 }
 audio.addEventListener('play', () => { if (audioMode && coverPip.stream) video.play().catch(() => {}); });
-audio.addEventListener('pause', () => { if (audioMode && coverPip.stream) video.pause(); });
+// A track ends with a pause event before ended. Keep the cover alive during
+// that handoff; pausing it can make mobile PiP disappear before next starts.
+audio.addEventListener('pause', () => { if (audioMode && coverPip.stream && audio.paused && !audio.ended && !loadingMedia) video.pause(); });
 // The cover stream is visual only. Browser/OS pauses of that stream must not
 // pause the actual audio. Playback controls are routed through Media Session.
 if ('mediaSession' in navigator) {

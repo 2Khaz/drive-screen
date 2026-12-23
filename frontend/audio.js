@@ -34,14 +34,15 @@ async function workerRegistration() {
 
 export class AudioPlayer {
   constructor(audio) { this.audio = audio; }
-  close() {
+  close({ preserveElement = false } = {}) {
     if (!this.state) return;
     const { id, controller } = this.state;
     controller.abort(); providers.delete(id);
-    this.audio.pause(); this.audio.removeAttribute('src'); this.audio.load(); this.state = null;
+    if (!preserveElement) { this.audio.pause(); this.audio.removeAttribute('src'); this.audio.load(); }
+    this.state = null;
   }
   async load(id) {
-    this.close();
+    this.close({ preserveElement: true });
     const state = { id, controller: new AbortController(), auth: null };
     this.state = state;
     const authorize = async force => {

@@ -21,23 +21,27 @@ const bufferedAt = (ranges, time) => {
 export class DrivePlayer {
   constructor(video, onError) { this.video = video; this.onError = onError; }
 
-  close() {
+  close({ preserveElement = false } = {}) {
     if (!this.state) return;
     this.state.controller.abort();
     this.state.fetchController?.abort();
     this.state.parser.stop();
     this.video.removeEventListener('seeking', this.state.seekHandler);
-    this.video.pause();
-    this.video.removeAttribute('src');
-    this.video.load();
+    if (!preserveElement) {
+      this.video.pause();
+      this.video.removeAttribute('src');
+      this.video.load();
+    }
     URL.revokeObjectURL(this.state.objectUrl);
     this.state = null;
   }
 
   async load(id) {
-    this.close();
     const MediaSourceType = window.ManagedMediaSource || window.MediaSource;
     if (!MediaSourceType) throw new Error('이 재생 환경에는 영상 스트리밍 기능이 없습니다. Android는 최신 Chrome, iPhone은 iOS 17.1 이상 Safari에서 열어 주세요.');
+    // Replace the source on the same element without first leaving it empty.
+    // Mobile PiP may close when teardown clears src or explicitly reloads it.
+    this.close({ preserveElement: true });
     const state = { controller: new AbortController(), parser: createFile(true), source: new MediaSourceType(), tracks: [], cache: new RangeCache(), targetAhead: 30, offset: 0, ready: false, seek: null, generation: 0, auth: null };
     this.state = state;
     const { video } = this;
@@ -50,6 +54,7 @@ export class DrivePlayer {
     if (window.ManagedMediaSource) video.disableRemotePlayback = true;
     state.objectUrl = URL.createObjectURL(state.source);
     video.src = state.objectUrl;
+    if (video.srcObject) video.srcObject = null;
     await new Promise((resolve, reject) => {
       const cleanup = () => { clearTimeout(timer); state.source.removeEventListener('sourceopen', opened); signal.removeEventListener('abort', aborted); };
       const opened = () => { cleanup(); resolve(); };

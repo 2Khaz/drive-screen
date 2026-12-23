@@ -28,10 +28,15 @@ export class CoverPip {
     try { await this.video.play(); }
     catch (error) { this.stop(); throw error; }
   }
-  stop() {
+  stop({ preserveElement = false } = {}) {
     if (!this.stream) return;
     clearInterval(this.timer);
     this.stream.getTracks().forEach(track => track.stop()); this.stream = null;
-    this.video.pause(); this.video.srcObject = null; this.video.controls = true; this.video.muted = this.oldMuted;
+    if (!preserveElement) {
+      this.video.pause();
+      // A previous MP4 blob may remain underneath the cover's srcObject.
+      this.video.removeAttribute('src'); this.video.srcObject = null; this.video.load();
+    }
+    this.video.controls = true; this.video.muted = this.oldMuted;
   }
 }
