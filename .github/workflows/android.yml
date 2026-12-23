@@ -42,6 +42,13 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      - name: Cache emulator packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            /usr/local/lib/android/sdk/system-images/android-35
+            /usr/local/lib/android/sdk/emulator
+          key: drive-screen-emulator-api35-linux-x64-v1
       - name: Run screen-off and PiP device tests
         timeout-minutes: 15
         working-directory: android
@@ -49,7 +56,10 @@ jobs:
           sdkmanager_path="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort | tail -n 1)"
           sdk_tools="$(dirname "$sdkmanager_path")"
           "$sdkmanager_path" 'system-images;android-35;google_apis;x86_64' 'emulator'
-          echo no | "$sdk_tools/avdmanager" create avd --force --name drive-screen --package 'system-images;android-35;google_apis;x86_64' --device pixel_6
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/drive-screen-avds"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | "$sdk_tools/avdmanager" create avd --force --name drive-screen --path "$ANDROID_AVD_HOME/drive-screen.avd" --package 'system-images;android-35;google_apis;x86_64' --device pixel_6
+          printf 'avd.ini.encoding=UTF-8\npath=%s/drive-screen.avd\ntarget=android-35\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/drive-screen.ini"
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
           "$ANDROID_HOME/emulator/emulator" -avd drive-screen -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none -camera-front none > emulator.log 2>&1 &
           trap 'tail -n 100 emulator.log; adb logcat -d -t 100 || true' ERR
